@@ -2116,20 +2116,30 @@ function salesYearValues(rows,year,metric,asOf){
   const [actualYear,actualMonth]=asOf.split('-').map(Number);
   return Array.from({length:12},(_,i)=>year>actualYear||(year===actualYear&&i+1>actualMonth)?null:Number(rows.find(row=>Number(row.month)===i+1)?.[metric]||0));
 }
+function dashboardSalesPeriod(){
+  if(activePeriod==='all')return {};
+  if(activePeriod==='custom')return {date_from:els.dateFrom.value,date_to:els.dateTo.value};
+  const range=getPeriodRange(activePeriod);
+  return range?{date_from:formatDateLocal(range.from),date_to:formatDateLocal(range.to)}:{};
+}
+function salesPeriodValues(rows,metric,asOf){
+  return rows.map(row=>`${row.year}-${String(row.month).padStart(2,'0')}`>asOf.slice(0,7)?null:Number(row[metric]||0));
+}
 function drawDashboardSales(){
   if(typeof Chart==='undefined'||!dashboardSalesPayload||!dashboardSalesRows.length)return;
   dashboardSalesChart?.destroy();
   const metric=dashboardSalesMetric.value,payload=dashboardSalesPayload;
-  const current=salesYearValues(dashboardSalesRows,payload.year,metric,payload.as_of);
-  const previous=salesYearValues(dashboardSalesPreviousRows,payload.previous_year,metric,payload.as_of);
+  const ranged=Boolean(payload.date_from);
+  const current=ranged?salesPeriodValues(dashboardSalesRows,metric,payload.as_of):salesYearValues(dashboardSalesRows,payload.year,metric,payload.as_of);
+  const previous=ranged?salesPeriodValues(dashboardSalesPreviousRows,metric,payload.as_of):salesYearValues(dashboardSalesPreviousRows,payload.previous_year,metric,payload.as_of);
   const series=(year,data,color,dashed)=>({label:String(year),data,borderColor:color,backgroundColor:color,borderWidth:2,
     borderDash:dashed?[6,4]:[],pointRadius:3,pointHoverRadius:5,tension:.25,spanGaps:false,fill:false});
   dashboardSalesChart=new Chart(document.getElementById('dashboardSalesChart'),{type:'line',data:{
-    labels:['Янв','Фев','Мар','Апр','Май','Июн','Июл','Авг','Сен','Окт','Ноя','Дек'],
-    datasets:[series(payload.year,current,'#36867c',false),series(payload.previous_year,previous,'#7186aa',true)]},
+    labels:ranged?dashboardSalesRows.map(row=>salesMonthNames[row.month-1]+' '+row.year):['Янв','Фев','Мар','Апр','Май','Июн','Июл','Авг','Сен','Окт','Ноя','Дек'],
+    datasets:[series(ranged?'Выбранный период':payload.year,current,'#36867c',false),series(ranged?'Годом ранее':payload.previous_year,previous,'#7186aa',true)]},
     options:{maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
       plugins:{legend:{display:true,position:'bottom'},tooltip:{callbacks:{
-        title:items=>salesMonthNames[items[0]?.dataIndex]||'',
+        title:items=>ranged?(dashboardSalesChart.data.labels[items[0]?.dataIndex]||''):(salesMonthNames[items[0]?.dataIndex]||''),
         label:context=>context.dataset.label+': '+salesValue(context.parsed.y,metric),
         footer:items=>{
           const index=items[0]?.dataIndex,c=current[index],p=previous[index];
@@ -2141,22 +2151,31 @@ function drawDashboardSales(){
         ticks:{precision:metric==='checks'?0:2,callback:value=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(value)}}}}});
 }
 async function refreshDashboardSales(redraw=false){
-  const year=Number(dashboardSalesYear.value), managers=[...activeManagers].sort();
-  const key=JSON.stringify([year,managers]);
+  const period=dashboardSalesPeriod(),ranged=activePeriod!=='all';
+  dashboardSalesYear.disabled=ranged;
+  const year=ranged?Number((period.date_to||'').slice(0,4)):Number(dashboardSalesYear.value), managers=[...activeManagers].sort();
+  if(ranged&&Number.isInteger(year)&&year>=2000&&year<=2100)dashboardSalesYear.value=String(year);
+  const key=JSON.stringify([year,managers,period]);
   if(key===dashboardSalesKey){if(redraw)drawDashboardSales();return;}
   dashboardSalesKey=key;const epoch=++dashboardSalesEpoch;
   const status=document.getElementById('dashboardSalesStatus'),plot=document.getElementById('dashboardSalesPlot'),retry=document.getElementById('dashboardSalesRetry');
   dashboardSalesRows=[];dashboardSalesPreviousRows=[];dashboardSalesPayload=null;dashboardSalesChart?.destroy();dashboardSalesChart=null;plot.hidden=true;retry.hidden=true;status.hidden=false;status.textContent='Загрузка продаж…';
   try{
-    const response=await fetch('/vr/calltrack/api/dashboard_sales.php?'+new URLSearchParams({year,managers:JSON.stringify(managers)}),{cache:'no-store'});
-    const payload=await response.json();
+    if(ranged&&(!period.date_from||!period.date_to||period.date_from>period.date_to))throw new Error('Укажите корректные начало и конец периода');
+    if(!Number.isInteger(year)||year<2000||year>2100)throw new Error('Укажите год от 2000 до 2100');
+    const response=await fetch('/vr/calltrack/api/dashboard_sales.php',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({year,managers,...period}),cache:'no-store'});
+    let payload;
+    try{payload=await response.json();}catch{throw new Error(`Сервис продаж вернул некорректный ответ (HTTP ${response.status}). Повторите загрузку.`);}
+    if(!payload||typeof payload!=='object')throw new Error('Некорректный ответ сервиса продаж');
     if(!response.ok||payload.status!=='success')throw new Error(payload.message||'Продажи временно недоступны');
     if(epoch!==dashboardSalesEpoch)return;
-    if(!Array.isArray(payload.items)||payload.items.length!==12)throw new Error('Некорректный ответ сервиса продаж');
-    if(!Array.isArray(payload.previous_items)||payload.previous_items.length!==12||Number(payload.year)!==year||Number(payload.previous_year)!==year-1||!/^\d{4}-\d{2}-\d{2}$/.test(payload.as_of||''))throw new Error('Для сравнения лет требуется обновление сервиса продаж');
+    const count=ranged?(Number(period.date_to.slice(0,4))-Number(period.date_from.slice(0,4)))*12+Number(period.date_to.slice(5,7))-Number(period.date_from.slice(5,7))+1:12;
+    if(ranged&&(payload.date_from!==period.date_from||payload.date_to!==period.date_to))throw new Error('Для фильтра периода требуется обновление сервиса продаж');
+    if(!Array.isArray(payload.items)||payload.items.length!==count)throw new Error('Некорректный ответ сервиса продаж');
+    if(!Array.isArray(payload.previous_items)||payload.previous_items.length!==count||Number(payload.year)!==year||Number(payload.previous_year)!==year-1||!/^\d{4}-\d{2}-\d{2}$/.test(payload.as_of||''))throw new Error('Для сравнения лет требуется обновление сервиса продаж');
     dashboardSalesRows=payload.items;dashboardSalesPreviousRows=payload.previous_items;dashboardSalesPayload=payload;
     const noSales=[...payload.items,...payload.previous_items].every(row=>Number(row.checks)===0);
-    status.textContent=noSales?'Нет продаж за выбранные годы':'';status.hidden=!noSales;plot.hidden=false;drawDashboardSales();
+    status.textContent=noSales?(ranged?'Нет продаж за выбранный период':'Нет продаж за выбранные годы'):'';status.hidden=!noSales;plot.hidden=false;drawDashboardSales();
   }catch(error){if(epoch===dashboardSalesEpoch){status.textContent=error.message;status.hidden=false;retry.hidden=false;plot.hidden=true;dashboardSalesKey='';}}
 }
 
