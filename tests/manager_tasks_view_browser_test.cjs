@@ -1,7 +1,7 @@
-const {chromium}=require('playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const path=require('node:path');const root=process.argv[2] || path.resolve(__dirname,'..');const assert=require('node:assert/strict');
 (async()=>{
- const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || '/usr/bin/chromium',headless:true,args:['--no-sandbox']});
  try{
  for(const role of ['manager','admin','supervisor']){
   const page=await browser.newPage({viewport:role==='manager'?{width:390,height:844}:{width:1440,height:1000}});await page.setContent('<span id="tasksCount" hidden></span><div id="tasksView"></div>');

@@ -74,6 +74,18 @@ saveAnalyticsTaskPolicy($db,['id'=>1,'role'=>'admin'],['revision'=>2,'action'=>'
 $automatic=['allowed'=>true,'signal_key'=>hash('sha256','synthetic-key'),'evidence'=>['signal'=>$event]];
 $input=['client_id'=>'synthetic-client','assignee_id'=>3,'family'=>'INACTIVITY','title'=>'Synthetic task','priority'=>'HIGH'];
 
+// Clientless manual tasks must not affect any automatic reservation or history metric.
+$automaticSnapshot=static function()use($db):array {
+ $snapshot=[];
+ foreach(['analytics_open_task_slots','analytics_task_budget','analytics_daily_budget','analytics_daily_budget_reservations','analytics_permanent_reservations'] as $table)
+  $snapshot[$table]=$db->query('SELECT * FROM '.$table)->fetchAll(PDO::FETCH_ASSOC);
+ $snapshot['created']=(int)$db->query('SELECT COUNT(*) FROM manager_tasks WHERE source_signal_key IS NOT NULL')->fetchColumn();
+ return $snapshot;
+};
+$beforeManual=$automaticSnapshot();
+$manualBatch=createManualManagerTasks($db,['id'=>1,'role'=>'admin'],['assignee_ids'=>[3,4,6],'description'=>'Clientless manual regression','due_date'=>'2026-12-10']);
+check(count($manualBatch['ids'])===3&&$automaticSnapshot()===$beforeManual,'manual tasks leave slots, budgets and analytic metrics unchanged');
+
 function budgetReject(callable $f,string $reason):void{
  try{$f();}catch(AutomationBudgetBlocked|DomainException $e){check($e->getMessage()===$reason,'expected '.$reason.', got '.$e->getMessage());return;}
  throw new RuntimeException('Expected '.$reason);
@@ -124,7 +136,7 @@ $closed=createManagerTask($db,[],$input,$same);
 check($closed['existing']&&$closed['task']['status']==='DONE','closed episode is not reopened');
 $new=$automatic;$new['signal_key']=hash('sha256','new-purchase');$new['evidence']['signal']['signal_id']='new-purchase';$new['evidence']['signal']['last_purchase']='2026-08-01';
 blocks(fn()=>createManagerTask($db,[],$input,$new));
-check((int)$db->query('SELECT COUNT(*) FROM manager_tasks')->fetchColumn()===11,'cooldown blocks new purchase until approved interval');
+check((int)$db->query('SELECT COUNT(*) FROM manager_tasks WHERE source_signal_key IS NOT NULL')->fetchColumn()===11,'cooldown blocks new purchase until approved interval');
 $db->exec("UPDATE manager_tasks SET created_at='2020-01-01 00:00:00' WHERE client_id='synthetic-client'");
 $after=createManagerTask($db,[],$input,$new);
 check(!$after['existing'],'new purchase after cooldown creates new episode');

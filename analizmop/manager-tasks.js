@@ -6,7 +6,7 @@
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const api = (url, method = 'GET', body) => window.calltrackApi.requestJson(url, {method, credentials:'same-origin',cache:'no-store',...(body ? {headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {})});
   let epoch = 0;
-  let user, pageAfter = '', nextAfter = null, status = '', assignees = [], manager = '', type = '', completed = false;
+  let user, pageAfter = '', nextAfter = null, status = '', assignees = [], manager = '', type = '', completed = false, due = '';
   let badgeEpoch = 0;
   const drawCount = count => { const badge=document.getElementById('tasksCount'); if(badge){badge.hidden=false;badge.textContent=String(count);badge.setAttribute('aria-label',`Невыполненных задач: ${count}`);} };
   window.refreshManagerTasksCount = async () => {const request=++badgeEpoch;try {const data=await api(`${endpoint}?count_only=1`);if(request===badgeEpoch)drawCount(data.unfinished_count);} catch {if(request===badgeEpoch){const badge=document.getElementById('tasksCount');if(badge)badge.hidden=true;}}};
@@ -14,29 +14,36 @@
   const panel = () => document.getElementById('tasksView');
   const options = (values, selected) => Object.entries(values).map(([key,label]) => `<option value="${key}"${key === selected ? ' selected' : ''}>${label}</option>`).join('');
   const managerOptions = selected => assignees.map(row => `<option value="${row.id}"${String(row.id) === String(selected) ? ' selected' : ''}>${esc(row.display_name)}</option>`).join('');
+  const canManage = role => ['admin','supervisor'].includes(role);
+  const isManual = task => task.family === 'MANUAL' && !task.source_signal_key;
+  const author = task => task.created_by ? `<span>Поставил: ${esc(task.creator_name || 'Пользователь #' + task.created_by)}</span>` : '';
+  const dueMark = task => task.due_label ? `<span class="task-deadline ${task.due_label==='Просрочено'?'task-deadline--overdue':''}">${esc(task.due_label)}</span>` : '';
+  const createdTime = value => {const date=new Date(String(value || '').replace(' ','T')+'Z');return Number.isNaN(date.getTime())?createdDate(value):date.toLocaleString('ru-RU',{timeZone:'Europe/Moscow'});};
   async function showList() {
     window.closeAnalyticsTaskPolicy?.();
     const requestEpoch = ++epoch;
     panel().innerHTML = '<section class="filter-card"><p role="status">Загрузка задач…</p></section>';
     try {
-      const data = await api(`${endpoint}?after=${encodeURIComponent(pageAfter)}&status=${encodeURIComponent(status)}&manager=${encodeURIComponent(manager)}&type=${encodeURIComponent(type)}&completed=${completed ? '1' : '0'}`);
+      const data = await api(`${endpoint}?after=${encodeURIComponent(pageAfter)}&status=${encodeURIComponent(status)}&manager=${encodeURIComponent(manager)}&type=${encodeURIComponent(type)}&completed=${completed ? '1' : '0'}&due=${encodeURIComponent(due)}`);
       if (requestEpoch !== epoch) return;
       nextAfter = data.next_after; assignees = data.assignees || [];drawCount(data.unfinished_count);
       panel().innerHTML = `<section class="filter-card clients-catalog"><h2>Задачи менеджеров</h2>
-        <div class="clients-filters"><label>Статус<select id="taskStatusFilter"><option value="">Все</option>${options(completed ? {DONE:statuses.DONE} : {OPEN:statuses.OPEN,IN_PROGRESS:statuses.IN_PROGRESS,CANCELLED:statuses.CANCELLED},status)}</select></label>${data.role !== 'manager' ? `<label>Менеджер<select id="taskManagerFilter"><option value="">Все менеджеры</option>${managerOptions(manager)}</select></label>` : ''}</div>
+        <div class="clients-filters"><label>Статус<select id="taskStatusFilter"><option value="">Все</option>${options(completed ? {DONE:statuses.DONE} : {OPEN:statuses.OPEN,IN_PROGRESS:statuses.IN_PROGRESS,CANCELLED:statuses.CANCELLED},status)}</select></label>${data.role !== 'manager' ? `<label>Менеджер<select id="taskManagerFilter"><option value="">Все менеджеры</option>${managerOptions(manager)}</select></label>` : ''}<label>Срок<select id="taskDueFilter">${options({'':'Все сроки',overdue:'Просрочено',today:'Сегодня',upcoming:'Предстоящие',none:'Без срока'},due)}</select></label></div>
         <div class="updates-actions" aria-label="Фильтры задач"><button type="button" class="updates-action-btn" id="tasksCompleted" aria-pressed="${completed}">Выполненные</button><button type="button" class="updates-action-btn" data-task-type="" aria-pressed="${type===''}">Все типы</button>${(data.types || []).map(tag=>`<button type="button" class="updates-action-btn" data-task-type="${esc(tag.key)}" aria-pressed="${type===tag.key}">${esc(tag.label)}</button>`).join('')}</div>
-        <div class="updates-actions"><button type="button" class="updates-action-btn" id="taskRefresh">Обновить</button>${data.role === 'admin' ? '<button type="button" class="registry-refresh-btn" id="taskCreate">Создать задачу</button><button type="button" class="updates-action-btn" id="taskDiagnostics">Аналитические сигналы</button>' : ''}</div>
-        <div class="task-list">${data.items.map(row => `<button type="button" class="task-card" data-task="${esc(row.id)}"><span class="task-card-top"><span class="task-card-title">${esc(row.title)}</span><span class="task-status task-status--${Object.hasOwn(statuses,row.status) ? row.status.toLowerCase() : 'unknown'}">${esc(statuses[row.status] || 'Неизвестный статус')}</span></span><strong class="task-card-client">${esc(row.client_name || 'Клиент не указан')}</strong><span class="task-card-bottom"><span>Добавлена: ${createdDate(row.created_at)}</span><span>Ответственный: ${esc(row.assignee_name || 'Не назначен')}</span><span class="task-card-open" aria-hidden="true">Открыть →</span></span></button>`).join('') || '<p class="task-empty">Нет задач по выбранным фильтрам.</p>'}</div>
+        <div class="updates-actions"><button type="button" class="updates-action-btn" id="taskRefresh">Обновить</button>${canManage(data.role) ? '<button type="button" class="registry-refresh-btn" id="taskCreate">+ Создать задачу</button>' : ''}${data.role === 'admin' ? '<button type="button" class="updates-action-btn" id="taskDiagnostics">Аналитические сигналы</button>' : ''}</div>
+        <div class="task-list">${data.items.map(row => `<button type="button" class="task-card" data-task="${esc(row.id)}"><span class="task-card-top"><span class="task-card-title">${esc(row.title)}</span><span class="task-status task-status--${Object.hasOwn(statuses,row.status) ? row.status.toLowerCase() : 'unknown'}">${esc(statuses[row.status] || 'Неизвестный статус')}</span></span>${row.client_id ? `<strong class="task-card-client">${esc(row.client_name || 'Клиент не указан')}</strong>` : ''}${dueMark(row)}<span class="task-card-bottom"><span>Добавлена: ${createdTime(row.created_at)} МСК</span>${author(row)}${row.due_date?`<span>Выполнить до: ${createdDate(row.due_date)}</span>`:''}<span>Ответственный: ${esc(row.assignee_name || 'Не назначен')}</span><span class="task-card-open" aria-hidden="true">Открыть →</span></span></button>`).join('') || '<p class="task-empty">Нет задач по выбранным фильтрам.</p>'}</div>
         <div class="clients-pagination"><button type="button" class="updates-action-btn" id="tasksFirst">В начало</button><button type="button" class="updates-action-btn" id="tasksNext" ${nextAfter ? '' : 'disabled'}>Далее</button></div></section>`;
       panel().querySelector('#taskStatusFilter').onchange = event => {status = event.target.value;pageAfter = '';showList();};
       panel().querySelector('#taskRefresh').onclick = showList;
+      panel().querySelector('#taskDueFilter').onchange=event=>{due=event.target.value;pageAfter='';showList();};
       const managerFilter=panel().querySelector('#taskManagerFilter');if(managerFilter)managerFilter.onchange=event=>{manager=event.target.value;pageAfter='';showList();};
       panel().querySelector('#tasksCompleted').onclick=()=>{completed=!completed;status='';pageAfter='';showList();};
       panel().querySelectorAll('[data-task-type]').forEach(button=>button.onclick=()=>{type=button.dataset.taskType;pageAfter='';showList();});
       panel().querySelector('#tasksFirst').onclick = () => {pageAfter = '';showList();};
       panel().querySelector('#tasksNext').onclick = () => {pageAfter = nextAfter;showList();};
       panel().querySelectorAll('[data-task]').forEach(button => button.onclick = () => showTask(button.dataset.task));
-      if (data.role === 'admin') {panel().querySelector('#taskCreate').onclick = showCreate;panel().querySelector('#taskDiagnostics').onclick = () => showDiagnostics();}
+      if(canManage(data.role))panel().querySelector('#taskCreate').onclick=()=>showComposer();
+      if(data.role==='admin')panel().querySelector('#taskDiagnostics').onclick=()=>showDiagnostics();
     } catch (error) { if (requestEpoch !== epoch) return; panel().innerHTML = `<section class="filter-card"><p role="alert">${esc(error.message)}</p><button type="button" id="tasksRetry">Повторить</button></section>`;panel().querySelector('#tasksRetry').onclick = showList; }
   }
   const matchingNotice = task => {let e;try{e=JSON.parse(task.evidence_json || '{}');}catch{return '';}const m=e.signal?.matching;if(m?.status!=='PRELIMINARY_MATCH')return '';return `<p role="note">Предварительное сопоставление — ручная проверка не выполнялась. Способ: ${esc(m.method)}. Связанные карточки: ${(m.member_ids || []).map(esc).join(', ')}. Группа: ${esc(m.group_key)}</p>`;};
@@ -48,22 +55,34 @@
     try {
       const {task, history, client, role} = await api(`${endpoint}?id=${encodeURIComponent(id)}`);
       if (requestEpoch !== epoch) return;
-      const editable = role !== 'supervisor' && task.status !== 'CANCELLED';
+      const editable = role !== 'supervisor';
+      const manual=isManual(task);
       panel().innerHTML = `<section class="task-detail" aria-labelledby="taskDetailTitle">
-        <nav class="task-detail-nav" aria-label="Навигация по задачам"><button type="button" class="updates-action-btn" id="tasksBack">← К списку задач</button><span>Добавлена: ${createdDate(task.created_at)}</span></nav>
+        <nav class="task-detail-nav" aria-label="Навигация по задачам"><button type="button" class="updates-action-btn" id="tasksBack">← К списку задач</button><span>Добавлена: ${createdTime(task.created_at)} МСК</span>${author(task)}${dueMark(task)}</nav>
         <header class="task-detail-header"><div><p class="task-eyebrow">Задача</p><h2 id="taskDetailTitle">${esc(task.title)}</h2></div><span class="task-status task-status--${Object.hasOwn(statuses,task.status) ? task.status.toLowerCase() : 'unknown'}">${esc(statuses[task.status] || 'Неизвестный статус')}</span></header>
-        <section class="task-client-panel" aria-label="Клиент"><div><p class="task-eyebrow">Клиент</p><h3>${esc(client?.name || 'Клиент не указан')}</h3><p class="task-muted">Ответственный: ${esc(task.assignee_name || 'Не назначен')}</p></div><div class="task-client-actions"><button type="button" class="updates-action-btn" id="taskClientCard" aria-describedby="taskClientLoading">Карточка клиента</button><span id="taskClientLoading" class="task-client-feedback" role="status" aria-live="polite"></span></div></section>
+        ${task.client_id ? `<section class="task-client-panel" aria-label="Клиент"><div><p class="task-eyebrow">Клиент</p><h3>${esc(client?.name || 'Клиент не указан')}</h3><p class="task-muted">Ответственный: ${esc(task.assignee_name || 'Не назначен')}</p></div><div class="task-client-actions"><button type="button" class="updates-action-btn" id="taskClientCard" aria-describedby="taskClientLoading">Карточка клиента</button><span id="taskClientLoading" class="task-client-feedback" role="status" aria-live="polite"></span></div></section>` : `<p class="task-muted">Ответственный: ${esc(task.assignee_name || 'Не назначен')}</p>`}
+        ${canManage(role)?`<div class="task-management-actions">${manual?'<button type="button" class="updates-action-btn" id="taskEditManual">Редактировать</button>':''}<button type="button" class="updates-action-btn" id="taskDelete">Удалить задачу</button><p id="taskDeleteMessage" role="status"></p></div>`:''}
         <section class="task-description-panel"><h3>Что нужно сделать</h3><p id="taskDescription">${esc(task.description || 'Описание задачи не добавлено.')}</p></section>
         <form id="taskEdit" class="task-detail-form">
           <section class="task-result-panel"><h3>Результат работы</h3><label for="taskResult" class="task-muted">${editable ? 'Зафиксируйте итог общения и дальнейшие договорённости.' : 'Сохранённый результат выполнения задачи.'}</label><textarea id="taskResult" name="result" maxlength="10000" rows="7" placeholder="Например: связались с клиентом, выяснили причину и договорились о следующем шаге…" ${editable ? '' : 'disabled'}>${esc(task.result)}</textarea>${task.status==='DONE' && editable ? '<p class="task-field-hint">Можно уточнить результат. Задача останется выполненной.</p>' : ''}</section>
-          <aside class="task-settings-panel" aria-label="Параметры задачи"><h3>Параметры задачи</h3><label>Статус<select name="status" ${editable ? '' : 'disabled'}>${options(task.status === 'DONE' ? {DONE:statuses.DONE} : role === 'admin' ? statuses : {OPEN:statuses.OPEN,IN_PROGRESS:statuses.IN_PROGRESS,DONE:statuses.DONE,...(task.status==='CANCELLED'?{CANCELLED:statuses.CANCELLED}:{})},task.status)}</select></label>
-          ${role === 'admin' && editable ? `<label>Менеджер<select name="assignee_id">${assignees.some(row=>String(row.id)===String(task.assignee_id)) ? '' : `<option value="${task.assignee_id}" selected>${esc(task.assignee_name)} (неактивен)</option>`}${managerOptions(task.assignee_id)}</select></label><label>Приоритет<select name="priority">${options(priorities,task.priority)}</select></label><label>Срок выполнения (UTC)<input name="due_at" value="${esc(task.due_at || '')}" placeholder="YYYY-MM-DD HH:MM:SS" aria-describedby="taskDueHint"></label><p id="taskDueHint" class="task-field-hint">Формат: год-месяц-день часы:минуты:секунды.</p>` : `<dl class="task-parameters">${role !== 'manager' ? `<div><dt>Приоритет</dt><dd>${esc(priorities[task.priority])}</dd></div>` : ''}<div><dt>Срок выполнения (UTC)</dt><dd>${esc(task.due_at || 'Не задан')}</dd></div></dl>`}
+          <aside class="task-settings-panel" aria-label="Параметры задачи"><h3>Параметры задачи</h3><label>Статус<select name="status" ${editable ? '' : 'disabled'}>${options(role === 'admin' ? statuses : {OPEN:statuses.OPEN,IN_PROGRESS:statuses.IN_PROGRESS,DONE:statuses.DONE,...(task.status==='CANCELLED'?{CANCELLED:statuses.CANCELLED}:{})},task.status)}</select></label>
+          ${role === 'admin' && editable && !manual ? `<label>Приоритет<select name="priority">${options(priorities,task.priority)}</select></label><label>Срок выполнения (UTC)<input name="due_at" value="${esc(task.due_at || '')}" placeholder="YYYY-MM-DD HH:MM:SS" aria-describedby="taskDueHint"></label><p id="taskDueHint" class="task-field-hint">Формат: год-месяц-день часы:минуты:секунды.</p>` : `<dl class="task-parameters">${role !== 'manager' ? `<div><dt>Приоритет</dt><dd>${esc(priorities[task.priority])}</dd></div>` : ''}<div><dt>Выполнить до (МСК)</dt><dd>${task.due_date?createdDate(task.due_date):'Не задан'}</dd></div></dl>`}
           </aside>
           <footer class="task-detail-footer"><p role="status" id="taskMessage" aria-live="polite"></p>${editable ? '<span class="task-muted">После сохранения вы вернётесь к списку задач.</span><button type="submit" class="registry-refresh-btn">Сохранить</button>' : '<span class="task-muted">Задача доступна только для просмотра.</span>'}</footer>
         </form>
-        ${role !== 'manager' ? `<details class="task-extra"><summary>Дополнительные сведения и история</summary><div class="task-extra-content"><p class="task-muted">ID клиента: ${esc(task.client_id)}</p>${matchingNotice(task)}${task.source_signal_key ? '<p><a href="#taskSourceEvidence" class="updates-action-btn" id="taskSource">Исходный аналитический сигнал</a></p>' : ''}<div id="taskSourceEvidence"></div><h3>История</h3><ul class="task-history">${history.map(row => `<li><span>${esc(row.created_at)} · ${esc(({CREATED:'Задача создана',UPDATED:'Задача изменена'})[row.event_type] || row.event_type)}</span><details><summary>Подробности изменения</summary><pre>${esc(row.data_json)}</pre></details></li>`).join('') || '<li>История изменений пока пуста.</li>'}</ul></div></details>` : ''}
+        ${role !== 'manager' ? `<details class="task-extra"><summary>Дополнительные сведения и история</summary><div class="task-extra-content"><p class="task-muted">ID клиента: ${esc(task.client_id)}</p>${matchingNotice(task)}${task.source_signal_key ? '<p><a href="#taskSourceEvidence" class="updates-action-btn" id="taskSource">Исходный аналитический сигнал</a></p>' : ''}<div id="taskSourceEvidence"></div><h3>История</h3><ul class="task-history">${history.map(row => `<li><span>${esc(row.created_at)} · ${esc(row.actor_name || (row.actor_id ? 'Пользователь #' + row.actor_id : 'Система'))} · ${esc(({CREATED:'Задача создана',BATCH_CREATED:'Создана вместе с другими задачами',UPDATED:'Задача изменена',DELETED:'Задача удалена'})[row.event_type] || row.event_type)}</span><details><summary>Подробности изменения</summary><pre>${esc(row.data_json)}</pre></details></li>`).join('') || '<li>История изменений пока пуста.</li>'}</ul></div></details>` : ''}
       </section>`;
       panel().querySelector('#tasksBack').onclick = showList;
+      if(canManage(role)){
+        if(manual)panel().querySelector('#taskEditManual').onclick=()=>showComposer(task);
+        panel().querySelector('#taskDelete').onclick=async event=>{
+          if(!window.confirm('Удалить задачу?'))return;
+          const button=event.currentTarget;button.disabled=true;
+          try{await api(endpoint,'DELETE',{id:task.id,version:Number(task.version)});window.refreshManagerTasksCount();if(requestEpoch===epoch){pageAfter='';showList();}}
+          catch(error){if(requestEpoch===epoch)panel().querySelector('#taskDeleteMessage').textContent=error.message;}
+          finally{button.disabled=false;}
+        };
+      }
       if (task.source_signal_key) {
         const description = panel().querySelector('#taskDescription');
         description.textContent = 'Загрузка показателей покупок…';
@@ -83,7 +102,7 @@
         };
         loadMetrics();
       }
-      panel().querySelector('#taskClientCard').onclick = async event => {
+      if(task.client_id)panel().querySelector('#taskClientCard').onclick = async event => {
         const button=event.currentTarget;button.disabled=true;button.setAttribute('aria-busy','true');
         const feedback=panel().querySelector('#taskClientLoading');
         feedback.innerHTML='<span class="task-spinner" aria-hidden="true"></span><span>Загрузка карточки…</span>';
@@ -102,19 +121,39 @@
       };
       panel().querySelector('#taskEdit').onsubmit = async event => {
         event.preventDefault();const form = new FormData(event.target);const body = {id:task.id,version:Number(task.version),status:form.get('status'),result:form.get('result')};
-        if (role === 'admin') {body.assignee_id = Number(form.get('assignee_id'));body.priority = form.get('priority');body.due_at = form.get('due_at') || null;}
+        if (role === 'admin' && !manual) {body.priority = form.get('priority');body.due_at = form.get('due_at') || null;}
         const submit=event.target.querySelector('[type=submit]');submit.disabled=true;submit.textContent='Сохранение…';submit.setAttribute('aria-busy','true');panel().querySelector('#taskMessage').textContent='';
         try {await api(endpoint,'PATCH',body);window.refreshManagerTasksCount();if(requestEpoch===epoch){pageAfter='';showList();}} catch(error) {if(requestEpoch===epoch)panel().querySelector('#taskMessage').textContent = error.message;}finally{submit.disabled=false;submit.textContent='Сохранить';submit.removeAttribute('aria-busy');}
       };
     } catch (error) {if (requestEpoch === epoch) {panel().innerHTML=`<section class="filter-card"><p role="alert">${esc(error.message)}</p><button type="button" id="taskLoadRetry">Повторить</button><button type="button" id="taskLoadBack">К списку задач</button></section>`;panel().querySelector('#taskLoadRetry').onclick=()=>showTask(id);panel().querySelector('#taskLoadBack').onclick=showList;}}
   }
-  function showCreate() {
-    ++epoch;
-    panel().innerHTML = `<section class="filter-card"><h2>Новая задача</h2><form id="taskNew" class="updates-form"><label>ClientsVR client_id<input name="client_id" maxlength="255" required></label><label>Менеджер<select name="assignee_id">${managerOptions()}</select></label><label>Название<input name="title" maxlength="255" required></label><label>Описание<textarea name="description" maxlength="10000"></textarea></label><label>Категория<select name="family"><option value="MANUAL">Общая</option><option value="INACTIVITY">Отсутствие покупок</option></select></label><label>Приоритет<select name="priority">${options(priorities,'NORMAL')}</select></label><label>Срок UTC (YYYY-MM-DD HH:MM:SS)<input name="due_at"></label><button type="submit" class="registry-refresh-btn">Создать</button><button type="button" id="newTaskBack">Отмена</button><p role="status" id="newTaskMessage"></p></form></section>`;
-    panel().querySelector('#newTaskBack').onclick = showList;
-    panel().querySelector('#taskNew').onsubmit = async event => {
-      event.preventDefault();const data = Object.fromEntries(new FormData(event.target));data.assignee_id = Number(data.assignee_id);data.due_at ||= null;
-      try {const result = await api(endpoint,'POST',data);window.refreshManagerTasksCount();showTask(result.id);}catch(error){panel().querySelector('#newTaskMessage').textContent = error.message;}
+  function showComposer(task=null) {
+    if(!canManage(user?.role)||panel().querySelector('#taskComposer'))return;
+    const requestEpoch=epoch,trigger=document.activeElement;
+    const dialog=document.createElement('dialog');dialog.id='taskComposer';dialog.className='comment-dialog task-compose';
+    dialog.setAttribute('aria-labelledby','taskComposerTitle');
+    const eligible=assignees.filter(row=>Number(row.is_active)===1);
+    dialog.innerHTML=`<h2 id="taskComposerTitle">${task?'Редактирование задачи':'Новая задача'}</h2><form id="taskNew" class="updates-form">
+      ${task?`<p>Менеджер: ${esc(task.assignee_name)}</p>`:`<fieldset><legend>Менеджеры</legend><div class="task-assignee-options">${eligible.map(row=>`<label><input type="checkbox" name="assignee_ids" value="${Number(row.id)}">${esc(row.display_name)}</label>`).join('') || '<p>Нет активных менеджеров</p>'}</div></fieldset>`}
+      <label>Выполнить до (МСК)<input type="date" name="due_date" required value="${esc(task?.due_date || '')}"></label>
+      <label>Текст задачи<textarea name="description" rows="6" maxlength="10000" required>${esc(task?.description || '')}</textarea></label>
+      <p role="alert" id="newTaskMessage"></p><div class="modal-actions"><button type="submit" class="modal-btn ok" ${!task&&!eligible.length?'disabled':''}>Сохранить</button><button type="button" class="modal-btn cancel" id="newTaskBack">Отмена</button></div></form>`;
+    panel().append(dialog);dialog.showModal();
+    let saving=false;
+    dialog.addEventListener('cancel',event=>{if(saving)event.preventDefault();});
+    dialog.addEventListener('close',()=>{dialog.remove();if(trigger?.isConnected)trigger.focus();});
+    dialog.querySelector('#newTaskBack').onclick=()=>dialog.close();
+    dialog.querySelector('form').onsubmit=async event=>{
+      event.preventDefault();if(saving)return;
+      const form=new FormData(event.target),message=dialog.querySelector('#newTaskMessage');
+      const body={description:String(form.get('description')||'').trim(),due_date:form.get('due_date')};
+      if(!body.description){message.textContent='Введите текст задачи';return;}
+      if(task){body.id=task.id;body.version=Number(task.version);}
+      else{body.assignee_ids=form.getAll('assignee_ids').map(Number);if(!body.assignee_ids.length){message.textContent='Выберите хотя бы одного менеджера';return;}}
+      saving=true;const save=dialog.querySelector('[type=submit]'),cancel=dialog.querySelector('#newTaskBack');save.disabled=true;cancel.disabled=true;save.textContent='Сохранение…';message.textContent='';
+      try{await api(endpoint,task?'PATCH':'POST',body);window.refreshManagerTasksCount();dialog.close();if(requestEpoch===epoch){pageAfter='';if(task)showTask(task.id);else showList();}}
+      catch(error){message.textContent=error.message;}
+      finally{saving=false;save.disabled=false;cancel.disabled=false;save.textContent='Сохранить';}
     };
   }
   const candidateView = row => {
@@ -303,6 +342,6 @@
       form.querySelectorAll('[data-review-action]').forEach(button=>button.onclick=()=>save(button.dataset.reviewAction));
     } catch(error) {if(requestEpoch===epoch)panel().textContent=error.message;}
   }
-  window.closeManagerTasks = () => { ++epoch;window.closeAnalyticsTaskPolicy?.(); };
-  window.openManagerTasks = account => { if(user?.id!==account?.id){manager='';type='';completed=false;status='';}user = account;pageAfter = '';showList(); };
+  window.closeManagerTasks = () => { ++epoch;panel()?.querySelector('#taskComposer')?.close();window.closeAnalyticsTaskPolicy?.(); };
+  window.openManagerTasks = account => { if(user?.id!==account?.id){manager='';type='';completed=false;status='';due='';}user = account;pageAfter = '';showList(); };
 })();

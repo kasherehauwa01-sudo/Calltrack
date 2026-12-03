@@ -8,7 +8,7 @@ function check(bool $ok,string $message):void{if(!$ok)throw new RuntimeException
 function rejects(callable $fn,string $class):void{try{$fn();}catch(Throwable $e){check($e instanceof $class,'Wrong exception: '.get_class($e));return;}throw new RuntimeException('Expected rejection');}
 $p=new PDO('sqlite::memory:');$p->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
 $p->exec('CREATE TABLE web_users(id INTEGER PRIMARY KEY, display_name TEXT, role TEXT,is_active INTEGER); INSERT INTO web_users VALUES(1,"Первый","manager",1),(2,"Второй","manager",1)');
-$p->exec('CREATE TABLE manager_tasks(id TEXT PRIMARY KEY,client_id TEXT,title TEXT,assignee_id INTEGER,status TEXT,priority TEXT,due_at TEXT,version INTEGER DEFAULT 1,evidence_json TEXT,family TEXT,result TEXT,description TEXT,updated_at TEXT,deleted_at TIMESTAMP NULL,created_at TEXT DEFAULT "2026-01-01 00:00:00")');
+$p->exec('CREATE TABLE manager_tasks(id TEXT PRIMARY KEY,created_by INTEGER,client_id TEXT,title TEXT,assignee_id INTEGER,status TEXT,priority TEXT,due_at TEXT,version INTEGER DEFAULT 1,evidence_json TEXT,family TEXT,result TEXT,description TEXT,updated_at TEXT,deleted_at TIMESTAMP NULL,created_at TEXT DEFAULT "2026-01-01 00:00:00")');
 $p->exec('CREATE TABLE manager_task_events(task_id TEXT,actor_id INTEGER,event_type TEXT,data_json TEXT)');
 $p->exec('CREATE TABLE analytics_open_task_slots(slot_key TEXT PRIMARY KEY,task_id TEXT UNIQUE,reopened_slot_key CHAR(64) NULL)');
 $e=json_encode(['signal'=>['signal_type'=>'CHURN_RISK','last_purchase'=>'2026-08-27','metrics'=>['median_interval'=>20,'days_without_purchase'=>60]]]);

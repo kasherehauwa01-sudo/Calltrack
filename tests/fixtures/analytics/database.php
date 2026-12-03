@@ -17,6 +17,9 @@ function analyticsTestDatabase(): PDO {
     foreach(['20261020_manager_bindings.sql','20261020_analytics_tasks.sql','20261020_analytics_task_policy.sql'] as $file){
         $sql=file_get_contents(__DIR__.'/../../../database/'.$file);
         if(!$mysql){
+            // SQLite cannot ALTER MODIFY; create the same nullable client column
+            // as 20261203_manual_manager_tasks.sql in this disposable fixture.
+            $sql=str_replace('client_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL','client_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL',$sql);
             $sql=preg_replace('/BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY/','INTEGER PRIMARY KEY AUTOINCREMENT',$sql);
             $sql=preg_replace('/CHARACTER SET (ascii|utf8mb4) COLLATE (ascii_bin|utf8mb4_bin)/','',$sql);
             $sql=preg_replace('/ ON UPDATE CURRENT_TIMESTAMP/','',$sql);
@@ -26,6 +29,7 @@ function analyticsTestDatabase(): PDO {
         }
         $pdo->exec($sql);
     }
+    if($mysql)$pdo->exec(file_get_contents(__DIR__.'/../../../database/20261203_manual_manager_tasks.sql'));
 
     // User-confirmed production lifecycle columns. Disposable fixture only;
     // these ALTERs are not a production migration.

@@ -13,17 +13,17 @@ try{
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         $id=(string)($_GET['id']??'');
         if($id!==''){
-            $s=$pdo->prepare('SELECT t.*,u.display_name AS assignee_name FROM manager_tasks t JOIN web_users u ON u.id=t.assignee_id WHERE t.id=?');$s->execute([$id]);$task=$s->fetch(PDO::FETCH_ASSOC);
-            if(!$task||!taskCanRead($user,$task))sendJson(['status'=>'error','message'=>'Задача недоступна'],404);
-            $s=$pdo->prepare('SELECT id,actor_id,event_type,data_json,created_at FROM manager_task_events WHERE task_id=? ORDER BY id DESC LIMIT 100');$s->execute([$id]);
-            $client=analyticsDirectoryRecords([(string)$task['client_id']])[(string)$task['client_id']]??null;
-            sendJson(['status'=>'success','task'=>taskEvidenceForViewer(array_replace($task,['description'=>taskViewDescription($task)]),$user),'history'=>$s->fetchAll(PDO::FETCH_ASSOC),'client'=>$client?['id'=>$client['id'],'name'=>$client['name']]:null,'role'=>$user['role']]);
+            $detail=taskViewDetail($pdo,$user,$id);
+            if(!$detail)sendJson(['status'=>'error','message'=>'Задача недоступна'],404);
+            sendJson($detail);
         }
         sendJson(taskViewList($pdo,$user,$_GET));
     }
     if($method==='POST'){
+        $body=readJsonBody();
+        if(array_key_exists('assignee_ids',$body))sendJson(createManualManagerTasks($pdo,$user,$body),201);
         if($user['role']!=='admin')throw new DomainException('Создание доступно администратору');
-        $body=readJsonBody();$clientId=taskText($body['client_id']??null,255);
+        $clientId=taskText($body['client_id']??null,255);
         $client=analyticsDirectoryRecords([$clientId])[$clientId]??null;
         if(!$client||in_array($client['status'],['archived','Архивный'],true))throw new InvalidArgumentException('Клиент ClientsVR не найден или недоступен');
         // Browser cannot supply an automation grant, signal ID, namespace or evidence.
