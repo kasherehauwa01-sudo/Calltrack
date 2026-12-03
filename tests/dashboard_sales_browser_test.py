@@ -1,24 +1,25 @@
 """Offline real Chart.js smoke: sales filters, metrics, stale responses and MAX tags."""
 import re
+import os
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[1]
-html = (root / 'analizmop/index.html').read_text()
+html = (root / 'analizmop/index.html').read_text(encoding='utf-8')
 sales_js = html[html.index('let dashboardSalesChart='):html.index('function renderCallTypeTags(')]
 filter_js = html[html.index('function applyFilters('):html.index('function bindFilters(')]
 with sync_playwright() as p:
-    browser = p.chromium.launch(executable_path='/usr/bin/chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH','/usr/bin/chromium'), args=['--no-sandbox'])
     for zone,width in [('UTC',1200),('America/Los_Angeles',390)]:
         page = browser.new_page(timezone_id=zone,viewport={"width":width,"height":800})
         page.set_content('<style>'+''.join(re.findall(r'<style[^>]*>(.*?)</style>',html,re.S))+'</style>'+html[html.index('    <section class="charts-grid" id="salesChartsGrid"'):html.index('    <section class="view" id="clientCallsView"')])
-        page.add_script_tag(path='/workspace/.calltrack-tools/chart.umd.min.js')
+        page.add_script_tag(path=os.environ.get('CHART_JS_PATH','/workspace/.calltrack-tools/chart.umd.min.js'))
         page.add_script_tag(content="""
-const activeManagers=new Set(['A']); let requests=[];
+const activeManagers=new Set(['A']); let requests=[];let activePeriod='all';
 function fixture(year,empty=false){return {status:'success',year,previous_year:year-1,as_of:'2026-10-19',
 items:Array.from({length:12},(_,i)=>({month:i+1,revenue:i||empty?0:'123.45',checks:i||empty?0:2,units:i||empty?0:'5.5'})),
 previous_items:Array.from({length:12},(_,i)=>({month:i+1,revenue:i||empty?0:100,checks:i||empty?0:1,units:i||empty?0:4}))};}
-window.fetch=async(url)=>{requests.push(url);const year=Number(new URL(url,'http://test').searchParams.get('year'));return {ok:true,json:async()=>fixture(year)};};
+window.fetch=async(url,options)=>{requests.push(options.body);const year=JSON.parse(options.body).year;return {ok:true,json:async()=>fixture(year)};};
 """ + sales_js)
         page.fill('#dashboardSalesYear','2026')
         page.evaluate('refreshDashboardSales()')
@@ -71,7 +72,7 @@ window.fetch=async(url)=>{requests.push(url);const year=Number(new URL(url,'http
         page.add_script_tag(content="""
 const activeCallTypes=new Set(['MAX Входящие','MAX исходящие']);
 const allCalls=[{source:'max',type:'Входящий',manager:'A'},{source:'max',type:'Исходящий',manager:'A'},{source:'max',type:'Пропущенный',manager:'A'},{source:'phone',type:'Входящий',manager:'A'}];
-const activeGroupBy='month',activePeriod='all',els={};
+const activeGroupBy='month',els={};
 const normalizeCallTypeLabel=v=>v==='Пропущенный'?'Неотвеченный':v;
 const getPeriodRange=()=>null, normalizeDate=()=>null,normalizeDateTime=()=>null;
 const hideNoData=()=>{},showNoData=()=>{},renderKpi=()=>{},destroyCharts=()=>{};
