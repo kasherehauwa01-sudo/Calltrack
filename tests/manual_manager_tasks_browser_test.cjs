@@ -45,6 +45,9 @@ const root=path.resolve(__dirname,'..');
    assert.equal(await page.locator('#taskClientCard').count(),0,'clientless manual task has no client API');
    assert.equal(await page.locator('#taskEditManual').count(),role==='manager'?0:1);
    assert.equal(await page.locator('#taskDelete').count(),role==='manager'?0:1);
+   assert.equal(await page.locator('#taskResult').isDisabled(),role==='supervisor');
+   assert.equal(await page.locator('#taskEdit [name=status]').isDisabled(),role==='supervisor');
+   assert.equal(await page.locator('#taskResult').getAttribute('required'),null);
    assert.equal(await page.locator('[name=assignee_id]').count(),0,'existing assignee is immutable');
    if(role==='manager'){
     assert.equal(await page.locator('[name=due_date]').count(),0);

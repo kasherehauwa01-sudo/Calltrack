@@ -44,6 +44,8 @@ for actor in [admin, supervisor]:
     detail = call(manager, query='?id=' + task_id)
     assert detail['client'] is None and detail['task']['client_id'] is None
     assert detail['task']['creator_name']
+    for patch in [{'status': 'DONE'}, {'result': 'Forbidden supervisor result'}]:
+        call(supervisor, 'PATCH', {'id': task_id, 'version': 1, **patch}, expected=403)
     for patch in [{'description': 'forbidden'}, {'due_date': '2027-01-01'}, {'due_at': None}]:
         call(manager, 'PATCH', {'id': task_id, 'version': 1, **patch}, expected=403)
     call(other, 'PATCH', {'id': task_id, 'version': 1, 'status': 'DONE'}, expected=403)

@@ -15,6 +15,7 @@ function fixture(input){
   return {status:'success',year,previous_year:year-1,as_of:'2026-12-02',items:rows(0),previous_items:rows(1),...(date_from?{date_from,date_to}:{})};
 }
 const context=vm.createContext({console,Intl,Date,JSON,Number,Array,String,Set,document:{getElementById:node},
+  window:{calltrackApi:{withCsrf:headers=>({...headers,'X-CSRF-Token':'fixture-session-token'})}},
   Chart:class{constructor(el,config){this.data=config.data;this.options=config.options;}destroy(){}},
   fetch:async(url,options)=>{const input=JSON.parse(options.body);requests.push({url,options,input});return {ok:true,status:200,json:async()=>fixture(input)};}});
 vm.runInContext(`let activePeriod='all';const activeManagers=new Set(['A','B']);const els={dateFrom:{value:''},dateTo:{value:''}};
@@ -25,6 +26,9 @@ const run=s=>vm.runInContext(s,context);
 (async()=>{
   await run("dashboardSalesYear.value='2026';refreshDashboardSales()");
   assert.equal(requests.length,1);assert.equal(run('dashboardSalesChart.data.datasets[0].data[0]'),200);
+  assert.equal(requests[0].options.method,'POST');
+  assert.equal(requests[0].options.headers['X-CSRF-Token'],'fixture-session-token');
+  assert.equal(requests[0].options.headers['Content-Type'],'application/json');
   await run("activePeriod='month';refreshDashboardSales()");
   assert.equal(requests[1].input.date_from,'2026-12-01');assert.equal(requests[1].input.date_to,'2026-12-02');
   assert.equal(run('dashboardSalesChart.data.labels.length'),1);assert.equal(node('dashboardSalesYear').disabled,true);

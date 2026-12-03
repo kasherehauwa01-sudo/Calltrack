@@ -55,26 +55,28 @@
     try {
       const {task, history, client, role} = await api(`${endpoint}?id=${encodeURIComponent(id)}`);
       if (requestEpoch !== epoch) return;
-      const editable = role !== 'supervisor';
+      const canEditWorkState = role === 'admin' || role === 'manager';
+      const canEditDefinition = canManage(role) && isManual(task);
+      const canDelete = canManage(role);
       const manual=isManual(task);
       panel().innerHTML = `<section class="task-detail" aria-labelledby="taskDetailTitle">
         <nav class="task-detail-nav" aria-label="Навигация по задачам"><button type="button" class="updates-action-btn" id="tasksBack">← К списку задач</button><span>Добавлена: ${createdTime(task.created_at)} МСК</span>${author(task)}${dueMark(task)}</nav>
         <header class="task-detail-header"><div><p class="task-eyebrow">Задача</p><h2 id="taskDetailTitle">${esc(task.title)}</h2></div><span class="task-status task-status--${Object.hasOwn(statuses,task.status) ? task.status.toLowerCase() : 'unknown'}">${esc(statuses[task.status] || 'Неизвестный статус')}</span></header>
         ${task.client_id ? `<section class="task-client-panel" aria-label="Клиент"><div><p class="task-eyebrow">Клиент</p><h3>${esc(client?.name || 'Клиент не указан')}</h3><p class="task-muted">Ответственный: ${esc(task.assignee_name || 'Не назначен')}</p></div><div class="task-client-actions"><button type="button" class="updates-action-btn" id="taskClientCard" aria-describedby="taskClientLoading">Карточка клиента</button><span id="taskClientLoading" class="task-client-feedback" role="status" aria-live="polite"></span></div></section>` : `<p class="task-muted">Ответственный: ${esc(task.assignee_name || 'Не назначен')}</p>`}
-        ${canManage(role)?`<div class="task-management-actions">${manual?'<button type="button" class="updates-action-btn" id="taskEditManual">Редактировать</button>':''}<button type="button" class="updates-action-btn" id="taskDelete">Удалить задачу</button><p id="taskDeleteMessage" role="status"></p></div>`:''}
+        ${canDelete?`<div class="task-management-actions">${canEditDefinition?'<button type="button" class="updates-action-btn" id="taskEditManual">Редактировать</button>':''}<button type="button" class="updates-action-btn" id="taskDelete">Удалить задачу</button><p id="taskDeleteMessage" role="status"></p></div>`:''}
         <section class="task-description-panel"><h3>Что нужно сделать</h3><p id="taskDescription">${esc(task.description || 'Описание задачи не добавлено.')}</p></section>
         <form id="taskEdit" class="task-detail-form">
-          <section class="task-result-panel"><h3>Результат работы</h3><label for="taskResult" class="task-muted">${editable ? 'Зафиксируйте итог общения и дальнейшие договорённости.' : 'Сохранённый результат выполнения задачи.'}</label><textarea id="taskResult" name="result" maxlength="10000" rows="7" placeholder="Например: связались с клиентом, выяснили причину и договорились о следующем шаге…" ${editable ? '' : 'disabled'}>${esc(task.result)}</textarea>${task.status==='DONE' && editable ? '<p class="task-field-hint">Можно уточнить результат. Задача останется выполненной.</p>' : ''}</section>
-          <aside class="task-settings-panel" aria-label="Параметры задачи"><h3>Параметры задачи</h3><label>Статус<select name="status" ${editable ? '' : 'disabled'}>${options(role === 'admin' ? statuses : {OPEN:statuses.OPEN,IN_PROGRESS:statuses.IN_PROGRESS,DONE:statuses.DONE,...(task.status==='CANCELLED'?{CANCELLED:statuses.CANCELLED}:{})},task.status)}</select></label>
-          ${role === 'admin' && editable && !manual ? `<label>Приоритет<select name="priority">${options(priorities,task.priority)}</select></label><label>Срок выполнения (UTC)<input name="due_at" value="${esc(task.due_at || '')}" placeholder="YYYY-MM-DD HH:MM:SS" aria-describedby="taskDueHint"></label><p id="taskDueHint" class="task-field-hint">Формат: год-месяц-день часы:минуты:секунды.</p>` : `<dl class="task-parameters">${role !== 'manager' ? `<div><dt>Приоритет</dt><dd>${esc(priorities[task.priority])}</dd></div>` : ''}<div><dt>Выполнить до (МСК)</dt><dd>${task.due_date?createdDate(task.due_date):'Не задан'}</dd></div></dl>`}
+          <section class="task-result-panel"><h3>Результат работы</h3><label for="taskResult" class="task-muted">${canEditWorkState ? 'Укажите итог общения и дальнейшие договорённости, если нужно.' : 'Сохранённый результат выполнения задачи.'}</label><textarea id="taskResult" name="result" maxlength="10000" rows="7" placeholder="Например: связались с клиентом, выяснили причину и договорились о следующем шаге…" ${canEditWorkState ? '' : 'disabled'}>${esc(task.result)}</textarea>${task.status==='DONE' && canEditWorkState ? '<p class="task-field-hint">Можно уточнить результат или изменить статус задачи.</p>' : ''}</section>
+          <aside class="task-settings-panel" aria-label="Параметры задачи"><h3>Параметры задачи</h3><label>Статус<select name="status" ${canEditWorkState ? '' : 'disabled'}>${options(role === 'admin' ? statuses : {OPEN:statuses.OPEN,IN_PROGRESS:statuses.IN_PROGRESS,DONE:statuses.DONE,...(task.status==='CANCELLED'?{CANCELLED:statuses.CANCELLED}:{})},task.status)}</select></label>
+          ${role === 'admin' && canEditWorkState && !manual ? `<label>Приоритет<select name="priority">${options(priorities,task.priority)}</select></label><label>Срок выполнения (UTC)<input name="due_at" value="${esc(task.due_at || '')}" placeholder="YYYY-MM-DD HH:MM:SS" aria-describedby="taskDueHint"></label><p id="taskDueHint" class="task-field-hint">Формат: год-месяц-день часы:минуты:секунды.</p>` : `<dl class="task-parameters">${role !== 'manager' ? `<div><dt>Приоритет</dt><dd>${esc(priorities[task.priority])}</dd></div>` : ''}<div><dt>Выполнить до (МСК)</dt><dd>${task.due_date?createdDate(task.due_date):'Не задан'}</dd></div></dl>`}
           </aside>
-          <footer class="task-detail-footer"><p role="status" id="taskMessage" aria-live="polite"></p>${editable ? '<span class="task-muted">После сохранения вы вернётесь к списку задач.</span><button type="submit" class="registry-refresh-btn">Сохранить</button>' : '<span class="task-muted">Задача доступна только для просмотра.</span>'}</footer>
+          <footer class="task-detail-footer"><p role="status" id="taskMessage" aria-live="polite"></p>${canEditWorkState ? '<span class="task-muted">После сохранения вы вернётесь к списку задач.</span><button type="submit" class="registry-refresh-btn">Сохранить</button>' : '<span class="task-muted">Задача доступна только для просмотра.</span>'}</footer>
         </form>
         ${role !== 'manager' ? `<details class="task-extra"><summary>Дополнительные сведения и история</summary><div class="task-extra-content"><p class="task-muted">ID клиента: ${esc(task.client_id)}</p>${matchingNotice(task)}${task.source_signal_key ? '<p><a href="#taskSourceEvidence" class="updates-action-btn" id="taskSource">Исходный аналитический сигнал</a></p>' : ''}<div id="taskSourceEvidence"></div><h3>История</h3><ul class="task-history">${history.map(row => `<li><span>${esc(row.created_at)} · ${esc(row.actor_name || (row.actor_id ? 'Пользователь #' + row.actor_id : 'Система'))} · ${esc(({CREATED:'Задача создана',BATCH_CREATED:'Создана вместе с другими задачами',UPDATED:'Задача изменена',DELETED:'Задача удалена'})[row.event_type] || row.event_type)}</span><details><summary>Подробности изменения</summary><pre>${esc(row.data_json)}</pre></details></li>`).join('') || '<li>История изменений пока пуста.</li>'}</ul></div></details>` : ''}
       </section>`;
       panel().querySelector('#tasksBack').onclick = showList;
-      if(canManage(role)){
-        if(manual)panel().querySelector('#taskEditManual').onclick=()=>showComposer(task);
+      if(canDelete){
+        if(canEditDefinition)panel().querySelector('#taskEditManual').onclick=()=>showComposer(task);
         panel().querySelector('#taskDelete').onclick=async event=>{
           if(!window.confirm('Удалить задачу?'))return;
           const button=event.currentTarget;button.disabled=true;
@@ -120,6 +122,7 @@
         panel().querySelector('#taskSourceEvidence').replaceChildren(evidence);
       };
       panel().querySelector('#taskEdit').onsubmit = async event => {
+        if(!canEditWorkState){event.preventDefault();return;}
         event.preventDefault();const form = new FormData(event.target);const body = {id:task.id,version:Number(task.version),status:form.get('status'),result:form.get('result')};
         if (role === 'admin' && !manual) {body.priority = form.get('priority');body.due_at = form.get('due_at') || null;}
         const submit=event.target.querySelector('[type=submit]');submit.disabled=true;submit.textContent='Сохранение…';submit.setAttribute('aria-busy','true');panel().querySelector('#taskMessage').textContent='';

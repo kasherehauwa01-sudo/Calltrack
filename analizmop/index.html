@@ -15,7 +15,7 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="api.js?v=20261001-calls-recovery&amp;catalog=20261019-buyers"></script>
 <script src="manager-bindings.js?v=1"></script>
-<script src="manager-tasks.js?v=20261203-manual-tasks"></script>
+<script src="manager-tasks.js?v=20261203-manual-tasks-1"></script>
 <script src="analytics-policy.js?v=1"></script>
   <link rel="stylesheet" href="client-workspace.css?v=20261019-category-drill" />
   <style>
@@ -2162,7 +2162,7 @@ async function refreshDashboardSales(redraw=false){
   try{
     if(ranged&&(!period.date_from||!period.date_to||period.date_from>period.date_to))throw new Error('Укажите корректные начало и конец периода');
     if(!Number.isInteger(year)||year<2000||year>2100)throw new Error('Укажите год от 2000 до 2100');
-    const response=await fetch('/vr/calltrack/api/dashboard_sales.php',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({year,managers,...period}),cache:'no-store'});
+    const response=await fetch('/vr/calltrack/api/dashboard_sales.php',{method:'POST',headers:window.calltrackApi.withCsrf({'Content-Type':'application/json','Accept':'application/json'}),body:JSON.stringify({year,managers,...period}),cache:'no-store'});
     let payload;
     try{payload=await response.json();}catch{throw new Error(`Сервис продаж вернул некорректный ответ (HTTP ${response.status}). Повторите загрузку.`);}
     if(!payload||typeof payload!=='object')throw new Error('Некорректный ответ сервиса продаж');
