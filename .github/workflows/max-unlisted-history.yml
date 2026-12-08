@@ -1,0 +1,65 @@
+name: MAX unlisted client history
+on:
+  push:
+    branches: ['codex/fix-max-client-history']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    container:
+      image: php:8.5.12-cli
+    services:
+      db:
+        image: mariadb:11.8.6
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: 'yes'
+          MARIADB_ROOT_HOST: '%'
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=3s --health-retries=30
+    env:
+      CALLTRACK_TEST_FIXTURES: '1'
+      CALLTRACK_DB_HOST: db
+      CALLTRACK_DB_NAME: calltrack_max_history_test
+      CALLTRACK_DB_USER: root
+      CALLTRACK_DB_PASS: ''
+      CALLTRACK_STORAGE_DIR: /tmp/max-history-test-storage
+      SALES_JOURNAL_BASE_URL: http://127.0.0.1:8091
+      CALLTRACK_INTEGRATION_TOKEN: test-only-token
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends git python3 python3-venv nodejs
+          docker-php-ext-install pdo_mysql
+          python3 -m venv /tmp/max-browser
+          /tmp/max-browser/bin/pip install playwright==1.56.0
+          /tmp/max-browser/bin/python -m playwright install --with-deps chromium
+          CHROMIUM_PATH=$(/tmp/max-browser/bin/python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          ln -s "$CHROMIUM_PATH" /usr/bin/chromium
+      - name: Syntax and existing regressions
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git diff --check a7bf518603f8bf1ec6ca6e15f4d779fac508fcfc HEAD
+          find api tests -name '*.php' -print0 | xargs -0 -n1 php -l >/tmp/max-php-lint.log
+          php tests/max_message_history_test.php
+          php tests/max_messages_sync_test.php
+          node tests/max_message_history_ui_test.js
+          node tests/max_message_history_requests_test.js
+          /tmp/max-browser/bin/python tests/max_message_card_browser_test.py
+      - name: Disposable API and browser tests
+        run: |
+          set -eu
+          php -r '$p=new PDO("mysql:host=db","root","");$p->exec("CREATE DATABASE calltrack_max_history_test CHARACTER SET utf8mb4");file_put_contents("api/config.local.php", "<?php define(\"DB_PASS\", \"\");");'
+          php tests/fixtures/max_history_seed.php
+          php -d display_errors=0 -S 127.0.0.1:8091 tests/fixtures/max_history_sales_router.php >/tmp/max-sales.log 2>&1 &
+          SALES_PID=$!
+          php -d display_errors=0 -S 127.0.0.1:8090 tests/fixtures/max_unlisted_router.php >/tmp/max-http.log 2>&1 &
+          HTTP_PID=$!
+          trap 'kill "$SALES_PID" "$HTTP_PID" 2>/dev/null || true' EXIT
+          sleep 1
+          python3 tests/max_message_history_http_test.py
+          php tests/fixtures/max_history_unlisted_seed.php
+          python3 tests/max_unlisted_history_http_test.py
+          /tmp/max-browser/bin/python tests/max_unlisted_history_browser_test.py

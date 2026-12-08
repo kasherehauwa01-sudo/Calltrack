@@ -1864,6 +1864,19 @@ function renderClientRow(group, maxItems=[]){
     : `<button class="client-name client-name-btn" data-client="${escapeHtml(group.client)}" data-history-call="${escapeHtml(reference.call_id||'')}" data-history-email="${escapeHtml(group.emails?.[0]?.id||'')}" type="button">${escapeHtml(group.displayName)}</button>`;
   return `<article class="client-row"><div>${name}<div class="client-meta">Сумма продаж за период: ${clientSalesAvailable()?escapeHtml(formatRubles(saleGroups.reduce((sum,day)=>sum+day.totalAmount,0))):'—'}</div><div class="client-meta">Количество звонков: ${group.calls.length} · Отправлено email: ${(group.emails||[]).length} · Продаж: ${clientSalesAvailable()?saleGroups.length:'—'} · Общая продолжительность: ${escapeHtml(formatCallDurationDot(totalDuration))}</div></div><div class="call-timeline">${segments}</div></article>`;
 }
+function maxStandaloneTimelineGroup(client, entries){
+  // A shared directory number is deliberately kept separate from every directory client.
+  if(client.match_status!=='unmatched')return null;
+  const phone=normalizeClientLookupPhone(client.phone);
+  if(!phone)return null;
+  return entries.find(({group})=>{
+    if(maxDirectoryIdsForGroup(group).length)return false;
+    const calls=group.maxCalls||group.calls;
+    const phones=[...new Set(calls.map(call=>normalizeClientLookupPhone(call.phone)).filter(Boolean))];
+    const owners=calls.map(call=>String(call.userPhone||'')).filter(owner=>/^web-user-[1-9][0-9]*$/.test(owner));
+    return phones.length===1&&phones[0]===phone&&owners.every(owner=>owner===client.user_phone);
+  })||null;
+}
 function renderClientCalls(){
   const groups=groupCallsByClient(allCalls);
   renderedSaleGroups=new Map();
@@ -1892,12 +1905,12 @@ function renderClientCalls(){
       }
     }
     for(const client of timeline.items){
-      const entry=groupsByClient.get(client.client_id);
+      const entry=client.client_id ? groupsByClient.get(client.client_id) : maxStandaloneTimelineGroup(client,visibleGroups);
       if(entry){
         entry.items=client.days;
         continue;
       }
-      if(represented.has(client.client_id))continue;
+      if(client.client_id&&represented.has(client.client_id))continue;
       visibleGroups.push({group:{displayName:client.name,calls:[],maxOnly:true},items:client.days});
     }
   }

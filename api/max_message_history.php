@@ -184,13 +184,16 @@ function maxHistoryTimeline(PDO $pdo, array $user, string $manager, string $from
                 $matches = readClientMatchesCache($phone);
                 if ($matches === null) throw new RuntimeException('Client directory unavailable');
                 $candidates = maxHistoryCandidates($matches);
-                $byPhone[$phone] = count($candidates) === 1 && $candidates[0]['id'] !== '' ? $candidates[0] : null;
+                $byPhone[$phone] = count($candidates) === 1 && $candidates[0]['id'] !== ''
+                    ? ['client_id'=>$candidates[0]['id'], 'name'=>$candidates[0]['name']]
+                    : ['client_id'=>'', 'name'=>$phone, 'phone'=>$phone, 'user_phone'=>$owner,
+                       'match_status'=>$matches === [] ? 'unmatched' : 'ambiguous'];
             }
             $client = $byPhone[$phone];
-            if (!$client) continue;
-            $id = $client['id'];
+            // Namespace phone identities separately; never assign an ambiguous number to a client.
+            $id = $client['client_id'] !== '' ? 'client:'.$client['client_id'] : 'phone:'.$phone;
             $day = (string)$row['local_day'];
-            $clients[$id] ??= ['client_id'=>$id, 'name'=>$client['name'], 'days'=>[]];
+            $clients[$id] ??= $client + ['days'=>[]];
             $clients[$id]['days'][$day] ??= ['date'=>$day, 'incoming_count'=>0, 'outgoing_count'=>0, 'last_event_at'=>''];
             $item = &$clients[$id]['days'][$day];
             $item['incoming_count'] += (int)$row['incoming_count'];
