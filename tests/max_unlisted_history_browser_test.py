@@ -22,6 +22,7 @@ with sync_playwright() as p:
         const groupCallsByClient=()=>testGroups;
         const getClientPeriodRange=()=>({from:new Date(2026,11,3),to:new Date(2026,11,3)});
         const formatDateLocal=()=> '2026-12-03';
+        const createLocalDate=(...parts)=>new Date(...parts);
         const normalizeClientLookupPhone=v=>String(v||'').replace(/\\D/g,'').slice(-10);
         const normalizeClientLookupEmail=v=>String(v||'').toLowerCase();
         const clientManagerNameKey=v=>String(v||'').toLowerCase();
@@ -67,6 +68,17 @@ with sync_playwright() as p:
         }""")
         expect(listing.locator('.client-row').filter(has_text='Ambiguous call').locator('.max-message')).to_have_count(0)
         expect(listing.locator('.client-row').filter(has=page.get_by_text('9093938497',exact=True)).locator('.max-message')).to_have_count(1)
+        # Do not attach a fallback to a multi-phone or different-account row.
+        page.evaluate("""()=>{
+          const c=(phone,owner)=>({phone,userPhone:owner,__dt:new Date(2026,11,3),__type:'Исходящий'});
+          testGroups=[
+            {displayName:'Mixed numbers',client:'Mixed numbers',calls:[c('9093938495','web-user-1'),c('9093938496','web-user-1')],emails:[]},
+            {displayName:'Other owner',client:'Other owner',calls:[c('9093938495','web-user-2')],emails:[]}
+          ];renderClientCalls();
+        }""")
+        expect(listing.locator('.client-row').filter(has_text='Mixed numbers').locator('.max-message')).to_have_count(0)
+        expect(listing.locator('.client-row').filter(has_text='Other owner').locator('.max-message')).to_have_count(0)
+        expect(example.locator('.max-message')).to_have_count(1)
         # Switch to an actual separately authenticated manager response.
         page.evaluate('(data)=>{testGroups=[];testRows=data;activeClientManager="Two";renderClientCalls();}',foreign)
         expect(example).to_contain_text('Входящие: 1');expect(example).to_contain_text('Исходящие: 0')
