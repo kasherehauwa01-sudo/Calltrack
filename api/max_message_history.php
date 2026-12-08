@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/client_history_context.php';
+require_once __DIR__.'/personal_contacts_filter.php';
 
 // No shared history/business timezone is configured. Refresh-job timezones are unrelated.
 const MAX_HISTORY_TIMEZONE = 'Europe/Volgograd';
@@ -148,4 +149,60 @@ function maxHistoryDaily(PDO $pdo, string $owner, array $phones, string $from, s
     }
     ksort($days,SORT_STRING);
     return array_values($days);
+}
+
+/** Discover clients from authorized, dated MAX activity, including clients with no calls or email. */
+function maxHistoryTimeline(PDO $pdo, array $user, string $manager, string $from, string $to): array
+{
+    $scope = webManagerScope($user);
+    if ($scope && managerNameKey($manager) !== managerNameKey($scope['manager'])) {
+        throw new ClientCatalogAccessDenied('Менеджер недоступен');
+    }
+    $owner = maxHistoryOwner($pdo, $user, ['manager'=>$manager]);
+    $intervals = maxHistoryIntervals($from,$to);
+    if ($owner === '') return [];
+
+    $phoneSql = personalPhoneSql('max_messages.phone');
+    $personalPhone = personalPhoneSql('pc.contact_phone');
+    $stmt = $pdo->prepare("SELECT $phoneSql AS normalized_phone,
+        DATE(TIMESTAMPADD(SECOND,:offset,occurred_at)) AS local_day,
+        SUM(direction='incoming') AS incoming_count, SUM(direction='outgoing') AS outgoing_count,
+        MAX(occurred_at) AS last_event_utc FROM max_messages
+        WHERE user_phone=:owner AND occurred_at>=:start AND occurred_at<:end
+        AND phone IS NOT NULL AND phone<>'' AND direction IN ('incoming','outgoing')
+        AND NOT EXISTS (SELECT 1 FROM personal_contacts pc WHERE BINARY pc.user_phone=BINARY max_messages.user_phone
+            AND pc.personal_flag=1 AND BINARY $personalPhone=BINARY $phoneSql)
+        GROUP BY normalized_phone, local_day");
+    $clients = [];
+    $byPhone = [];
+    foreach ($intervals as $interval) {
+        $stmt->execute([':offset'=>$interval['offset'], ':owner'=>$owner, ':start'=>$interval['from'], ':end'=>$interval['to']]);
+        foreach ($stmt as $row) {
+            $phone = (string)$row['normalized_phone'];
+            if ($phone === '') continue;
+            if (!array_key_exists($phone,$byPhone)) {
+                $matches = readClientMatchesCache($phone);
+                if ($matches === null) throw new RuntimeException('Client directory unavailable');
+                $candidates = maxHistoryCandidates($matches);
+                $byPhone[$phone] = count($candidates) === 1 && $candidates[0]['id'] !== '' ? $candidates[0] : null;
+            }
+            $client = $byPhone[$phone];
+            if (!$client) continue;
+            $id = $client['id'];
+            $day = (string)$row['local_day'];
+            $clients[$id] ??= ['client_id'=>$id, 'name'=>$client['name'], 'days'=>[]];
+            $clients[$id]['days'][$day] ??= ['date'=>$day, 'incoming_count'=>0, 'outgoing_count'=>0, 'last_event_at'=>''];
+            $item = &$clients[$id]['days'][$day];
+            $item['incoming_count'] += (int)$row['incoming_count'];
+            $item['outgoing_count'] += (int)$row['outgoing_count'];
+            $item['last_event_at'] = max($item['last_event_at'], str_replace(' ','T',(string)$row['last_event_utc']).'Z');
+            unset($item);
+        }
+    }
+    foreach ($clients as &$client) {
+        ksort($client['days'], SORT_STRING);
+        $client['days'] = array_values($client['days']);
+    }
+    unset($client);
+    return array_values($clients);
 }

@@ -31,10 +31,12 @@ with sync_playwright() as p:
         page.locator('#clientHistoryCloseBtn').click()
         for failure in [401,403,500,'network','timeout',200]:
             page.unroute('**/api/client_max_history.php')
+            page.unroute('**/api/client_max_timeline.php')
             def fail(route,request,failure=failure):
                 if failure in ['network','timeout']:route.abort('timedout' if failure=='timeout' else 'failed')
                 else:route.fulfill(status=failure,content_type='application/json',body=json.dumps({'status':'success','data':[]} if failure==200 else {'status':'error','message':'fixture'}))
             page.route('**/api/client_max_history.php',fail)
+            page.route('**/api/client_max_timeline.php',fail)
             before=len(requests)
             page.evaluate('maxHistoryCache.clear();renderClientCalls()')
             if failure!=200:expect(page.locator('#clientCallsList')).to_contain_text('История MAX временно недоступна',timeout=15000)
@@ -43,7 +45,8 @@ with sync_playwright() as p:
             expect(page.locator('#clientCallsList [data-email-id]')).not_to_have_count(0)
             expect(page.locator('#clientCallsList [data-sale-id], #clientCallsList [data-sale-group]')).not_to_have_count(0,timeout=15000)
             page.wait_for_timeout(150)
-            assert len(requests)-before==2,(failure,requests[before:]) # exactly one per two directory clients
+            references=[str(ref.get('call_id')) for ref in requests[before:]]
+            assert sorted(references)==['2','4','90'],(failure,requests[before:])
         page.close()
     browser.close()
 print('real phone API -> timeline/modal, UTC boundary, owner isolation, HTTP failures/empty/network/timeout, request counts: OK')

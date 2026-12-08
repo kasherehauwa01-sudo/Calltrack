@@ -17,4 +17,9 @@ for($i=0;$i<4;$i++)$insert->execute(['fixture-max-out-'.$i,'outgoing','999222335
 $insert->execute(['fixture-other-owner','incoming','9992223344','2026-10-17 21:30:00','web-user-2','Two']);
 $insert->execute(['fixture-missing-phone','incoming',null,'2026-10-17 21:30:00','web-user-1','One']);
 $insert->execute(['fixture-blank-phone','incoming','','2026-10-17 21:30:00','web-user-1','One']);
+$insert->execute(['fixture-max-without-call','outgoing','+7 (900) 555-01-98','2026-11-01 09:00:00','web-user-1','One']);
+$insert->execute(['fixture-max-without-call-other-owner','incoming','9005550198','2026-11-01 09:05:00','web-user-2','Two']);
+$clients = iterator_to_array(clientsCacheRowsForEmailLookup(), false);
+$clients[] = normalizeClientsPayload([['id'=>'fixture-max-only','Наименование'=>'Клиент только MAX','Телефоны'=>'+79005550198']])[0];
+writeClientsCache($clients);
 echo "MAX history fixture ready\n";

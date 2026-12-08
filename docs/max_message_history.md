@@ -5,8 +5,11 @@ Android and add_max_messages.php are unchanged; there is no schema migration.
 
 ## Data flow and access
 
-Existing call/email client groups remain the only entry points. No MAX-only clients are created.
-The new POST client_max_history.php uses requestJson's same-origin session and CSRF and the
+The client-history tab also loads MAX activity by manager and selected period via POST
+client_max_timeline.php. The server scopes messages to the manager account and requires each
+normalized phone to match a single client in the directory. This gives clients with MAX
+activity their own row even when they have no calls or email.
+POST client_max_history.php uses requestJson's same-origin session and CSRF and the
 existing requireWebUser/webManagerScope checks and persisted call/email access rules. Input is an existing
 call_id or email_id plus optional inclusive YYYY-MM-DD from/to (default 2000-01-01 through
 business today). Browser-supplied owner, manager, name, phone or timezone do not authorize data.

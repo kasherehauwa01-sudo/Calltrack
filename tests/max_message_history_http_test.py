@@ -49,4 +49,12 @@ check(one.request('client_max_history.php',{**payload,'from':'2026-02-30'})[0]==
 check(one.request('client_max_history.php',{'phone':'9992223344'})[0]==400,'phone alone cannot authorize context')
 check(one.request('get_calls.php')[0]==200,'calls endpoint unchanged')
 check(one.request('client_purchases.php',{'call_id':4,'action':'context'})[0]==200,'existing client context unchanged')
+filters={'manager':'One','from':'2026-11-01','to':'2026-11-01'}
+expected={'client_id':'fixture-max-only','name':'Клиент только MAX','days':[
+    {'date':'2026-11-01','incoming_count':0,'outgoing_count':1,'last_event_at':'2026-11-01T09:00:00Z'}]}
+for client in [one,admin,boss]:
+    code,data=client.request('client_max_timeline.php',filters)
+    check(code==200 and data['data']==[expected],'MAX-only client matched by formatted phone')
+check(two.request('client_max_timeline.php',filters)[0]==403,'cannot request another manager timeline')
+check(Client().request('client_max_timeline.php',filters)[0]==401,'timeline requires authentication')
 print(f'max_message_history_http_test: {checks} checks OK')

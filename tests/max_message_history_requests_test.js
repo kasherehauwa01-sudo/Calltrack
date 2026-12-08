@@ -4,7 +4,7 @@ function fn(name){const start=html.indexOf('function '+name+'('),end=html.indexO
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function setup(groups,api){
  const requests=[];
- const ctx={Map,Set,Promise,JSON,authenticatedWebUser:{id:1},window:{calltrackApi:{loadClientMaxHistory:ref=>{requests.push(ref);return api(ref);}}},els:{clientCallsList:{dataset:{},innerHTML:''}},document:{getElementById:()=>({textContent:''})},groupCallsByClient:()=>groups,allCalls:[],summarizeClientHistory:()=>({}),clientSalesAvailable:()=>false,renderedSaleGroups:new Map(),getClientPeriodRange:()=>({from:'2026-10-01',to:'2026-10-19'}),formatDateLocal:x=>x,maxIdentityForGroup:g=>g.identity,renderClientRow:(g,items)=>'CALL EMAIL SALE '+items.length,escapeHtml:x=>x};
+ const ctx={activeClientManager:'',Map,Set,Promise,JSON,authenticatedWebUser:{id:1},window:{calltrackApi:{loadClientMaxHistory:ref=>{requests.push(ref);return api(ref);}}},els:{clientCallsList:{dataset:{},innerHTML:''}},document:{getElementById:()=>({textContent:''})},groupCallsByClient:()=>groups,allCalls:[],summarizeClientHistory:()=>({}),clientSalesAvailable:()=>false,renderedSaleGroups:new Map(),getClientPeriodRange:()=>({from:'2026-10-01',to:'2026-10-19'}),formatDateLocal:x=>x,maxIdentityForGroup:g=>g.identity,renderClientRow:(g,items)=>'CALL EMAIL SALE '+items.length,escapeHtml:x=>x};
  vm.createContext(ctx);vm.runInContext('const maxHistoryCache=new Map();const maxHistoryQueue=[];let maxHistoryInFlight=0;',ctx);
  for(const name of ['pumpMaxHistory','loadMaxHistory','maxReferenceForGroup','renderClientCalls'])vm.runInContext(fn(name),ctx);
  return {ctx,requests};
