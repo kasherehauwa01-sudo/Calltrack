@@ -42,6 +42,12 @@ ctx.clientRecordsByPhone.set('9991111111',[{id:'a'}]);
 assert.equal(ctx.maxIdentityForGroup({calls:[{phone:'9991111111',userPhone:'web-user-1'}]}),'client:a:owner:["web-user-1"]');
 ctx.clientRecordsByPhone.set('9992222222',[{id:'a'}]);
 assert.equal(ctx.maxIdentityForGroup({calls:[{phone:'9992222222',userPhone:'web-user-1'}]}),'client:a:owner:["web-user-1"]');
+const mixedOwnerFormats={calls:[
+ {sqlId:91,phone:'9992222222',userPhone:'79005550002'},
+ {sqlId:5,phone:'9992222222',userPhone:'web-user-2'},
+]};
+assert.equal(ctx.maxIdentityForGroup(mixedOwnerFormats),'client:a:owner:["web-user-2"]');
+assert.equal(ctx.maxReferenceForGroup(mixedOwnerFormats).call_id,5);
 ctx.clientRecordsByPhone.set('9993333333',[{id:'a'},{id:'b'}]);
 assert.equal(ctx.maxIdentityForGroup({calls:[{phone:'9993333333',userPhone:'web-user-1'}]}),null);
 assert.equal(ctx.maxIdentityForGroup({calls:[{phone:'9991111111',userPhone:'web-user-1'},{phone:'9992222222',userPhone:'web-user-2'}]}),null);

@@ -33,6 +33,12 @@ for client in [one,admin,boss]:
     check(set(row)=={'date','incoming_count','outgoing_count','last_event_at'},'aggregate response allowlist')
 check(two.request('client_max_history.php',payload)[0]==403,'manager B cannot use A call')
 check(one.request('client_max_history.php',{**payload,'call_id':3})[0]==403,'manager A cannot use B call')
+legacy={**payload,'call_id':91,'user_phone':'web-user-1','manager':'One'}
+for client in [admin,boss]:
+    code,data=client.request('client_max_history.php',legacy)
+    check(code==200 and data['data']==[{'date':'2026-10-18','incoming_count':1,'outgoing_count':0,
+          'last_event_at':'2026-10-17T21:30:00Z'}],'legacy call uses the persisted manager account')
+check(one.request('client_max_history.php',legacy)[0]==403,'manager cannot use another manager’s legacy call')
 code,data=one.request('client_max_history.php',{**payload,'manager':'Two','user_phone':'web-user-2','phone':'9993333333','timezone':'America/Los_Angeles','client_name':'Forged'})
 check(code==200 and data['data'][0]['incoming_count']==6,'forged scope and timezone ignored')
 for client,email,count in [(one,10,6),(two,11,1),(admin,10,6),(admin,11,1),(boss,10,6)]:

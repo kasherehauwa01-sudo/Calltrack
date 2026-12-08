@@ -1797,7 +1797,9 @@ function loadMaxHistory(identity,reference){
   return maxHistoryCache.get(key);
 }
 function maxReferenceForGroup(group){
-  const call=(group.maxCalls||group.calls).find(call=>call.sqlId);
+  const calls=group.maxCalls||group.calls;
+  const call=calls.find(call=>call.sqlId&&/^web-user-[1-9][0-9]*$/.test(String(call.userPhone||'')))
+    ||calls.find(call=>call.sqlId);
   return call?{call_id:call.sqlId}:{email_id:group.emails?.[0]?.id};
 }
 function maxIdentityForGroup(group){
@@ -1805,9 +1807,15 @@ function maxIdentityForGroup(group){
   const records=calls.flatMap(call=>clientRecordsByPhone.get(normalizeClientLookupPhone(call.phone))||[])
     .concat((group.emails||[]).flatMap(email=>clientRecordsByEmail.get(normalizeClientLookupEmail(email.client_email||email.to_emails))||[]));
   const ids=[...new Set(records.map(record=>String(record.id||'')).filter(Boolean))];
-  const owners=new Set(calls.map(call=>String(call.userPhone||'')));
+  // Legacy calls store a phone number instead of the manager's web account ID.
+  const owners=new Set(calls.map(call=>String(call.userPhone||'')).filter(owner=>/^web-user-[1-9][0-9]*$/.test(owner)));
   if(ids.length>1||owners.size>1)return null;
-  if(ids.length===1)return `client:${ids[0]}:owner:${JSON.stringify([...owners])}`;
+  if(ids.length===1){
+    const owner=[...owners][0];
+    if(owner)return `client:${ids[0]}:owner:${JSON.stringify([owner])}`;
+    const manager=clientManagerNameKey(calls[0]?.manager||(group.emails||[])[0]?.manager_name);
+    if(manager)return `client:${ids[0]}:manager:${JSON.stringify(manager)}`;
+  }
   // Directory lookup may be incomplete in the browser. Resolve a persisted
   // interaction on the server, where ownership and client identity are checked.
   const reference=maxReferenceForGroup(group);

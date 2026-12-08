@@ -73,15 +73,20 @@ function maxHistoryPhones(array $context, ?callable $lookup = null): array
     return array_values(array_unique($phones));
 }
 
-/** Persisted call owner, or authenticated manager; email-only admin contexts require an exact unique owner. */
+/** Android stores MAX messages under the web account ID, including for managers with legacy calls. */
 function maxHistoryOwner(PDO $pdo, array $user, array $context): string
 {
     $scope = webManagerScope($user);
     if ($scope) return $scope['user_phone'];
-    if (($context['user_phone'] ?? '') !== '') return (string)$context['user_phone'];
-    $stmt = $pdo->prepare('SELECT id FROM web_users WHERE display_name=:name');
-    $stmt->execute([':name'=>(string)($context['manager'] ?? '')]);
-    $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
+    $owner = (string)($context['user_phone'] ?? '');
+    if (preg_match('/^web-user-[1-9][0-9]*$/D', $owner)) return $owner;
+
+    $key = managerNameKey((string)($context['manager'] ?? ''));
+    if ($key === '') return '';
+    $ids = [];
+    foreach ($pdo->query("SELECT id, display_name FROM web_users WHERE is_active=1 AND role='manager'") as $manager) {
+        if (managerNameKey((string)$manager['display_name']) === $key) $ids[] = (int)$manager['id'];
+    }
     return count($ids) === 1 ? webUserPhone((int)$ids[0]) : '';
 }
 

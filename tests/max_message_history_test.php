@@ -20,6 +20,15 @@ $emailMatches=maxHistoryEmailMatches('same@example.test',[
 ]);
 mhCheck(count($emailMatches)===2,'same-name clients sharing email retain both stable identities');
 mhCheck(maxHistoryPhones(['matches'=>$emailMatches],$lookup)===[],'ambiguous email context cannot choose by name');
+$owners = new PDO('sqlite::memory:');
+$owners->exec("CREATE TABLE web_users (id INTEGER, display_name TEXT, is_active INTEGER, role TEXT);
+    INSERT INTO web_users VALUES (1,'One Manager',1,'manager'),(2,'Two Manager',1,'manager'),(3,'Manager Two',0,'manager')");
+$admin = ['role'=>'admin'];
+$legacy = ['user_phone'=>'79005550002','manager'=>'  MANAGER Two  '];
+mhCheck(maxHistoryOwner($owners,$admin,$legacy)==='web-user-2','legacy owner resolves to the unique active manager');
+$owners->exec('UPDATE web_users SET is_active=1 WHERE id=3');
+mhCheck(maxHistoryOwner($owners,$admin,$legacy)==='','ambiguous legacy owner has no MAX scope');
+mhCheck(maxHistoryOwner($owners,$admin,['user_phone'=>'web-user-1']+$legacy)==='web-user-1','canonical owner takes precedence');
 $interval=maxHistoryIntervals('2026-10-19','2026-10-19');
 mhCheck($interval===[['from'=>'2026-10-18 21:00:00','to'=>'2026-10-19 21:00:00','offset'=>10800]],'business midnight UTC boundaries');
 foreach([['2026-02-30','2026-03-01'],['2026-10-20','2026-10-19'],['bad','bad']] as [$from,$to]){

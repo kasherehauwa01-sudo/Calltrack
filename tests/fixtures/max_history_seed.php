@@ -7,6 +7,9 @@ if($pdo->query('SELECT DATABASE()')->fetchColumn()!=='calltrack_max_history_test
 $pdo->exec(file_get_contents(__DIR__.'/../../database/create_calls_table.sql'));
 $pdo->exec(file_get_contents(__DIR__.'/../../database/20261016_create_max_messages.sql'));
 require __DIR__.'/client-workspace/seed.php';
+$pdo->exec("INSERT INTO calls(id_db,call_date,call_time,phone,call_type,duration,manager,user_phone,client,call_id)
+    VALUES(91,'2026-10-16','10:00:00','+79992223344','Исходящий','60',' TWO ','79005550002','','fixture-max-legacy-owner'),
+          (92,'2026-10-15','10:00:00','+79992223344','Исходящий','60','Two','web-user-2','','fixture-max-web-owner')");
 // This seed is run once in a fresh disposable database.
 $insert=$pdo->prepare('INSERT INTO max_messages(source_event_id,direction,phone,occurred_at,user_phone,manager) VALUES(?,?,?,?,?,?)');
 for($i=0;$i<6;$i++)$insert->execute(['fixture-max-in-'.$i,'incoming','9992223344','2026-10-17 21:30:00','web-user-1','One']);
