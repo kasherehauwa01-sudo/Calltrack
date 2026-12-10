@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/client_history_context.php';
+require_once __DIR__.'/personal_contacts_filter.php';
 
 // No shared history/business timezone is configured. Refresh-job timezones are unrelated.
 const MAX_HISTORY_TIMEZONE = 'Europe/Volgograd';
@@ -73,15 +74,20 @@ function maxHistoryPhones(array $context, ?callable $lookup = null): array
     return array_values(array_unique($phones));
 }
 
-/** Persisted call owner, or authenticated manager; email-only admin contexts require an exact unique owner. */
+/** Android stores MAX messages under the web account ID, including for managers with legacy calls. */
 function maxHistoryOwner(PDO $pdo, array $user, array $context): string
 {
     $scope = webManagerScope($user);
     if ($scope) return $scope['user_phone'];
-    if (($context['user_phone'] ?? '') !== '') return (string)$context['user_phone'];
-    $stmt = $pdo->prepare('SELECT id FROM web_users WHERE display_name=:name');
-    $stmt->execute([':name'=>(string)($context['manager'] ?? '')]);
-    $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
+    $owner = (string)($context['user_phone'] ?? '');
+    if (preg_match('/^web-user-[1-9][0-9]*$/D', $owner)) return $owner;
+
+    $key = managerNameKey((string)($context['manager'] ?? ''));
+    if ($key === '') return '';
+    $ids = [];
+    foreach ($pdo->query("SELECT id, display_name FROM web_users WHERE is_active=1 AND role IN ('manager','admin')") as $manager) {
+        if (managerNameKey((string)$manager['display_name']) === $key) $ids[] = (int)$manager['id'];
+    }
     return count($ids) === 1 ? webUserPhone((int)$ids[0]) : '';
 }
 
@@ -143,4 +149,63 @@ function maxHistoryDaily(PDO $pdo, string $owner, array $phones, string $from, s
     }
     ksort($days,SORT_STRING);
     return array_values($days);
+}
+
+/** Discover clients from authorized, dated MAX activity, including clients with no calls or email. */
+function maxHistoryTimeline(PDO $pdo, array $user, string $manager, string $from, string $to): array
+{
+    $scope = webManagerScope($user);
+    if ($scope && managerNameKey($manager) !== managerNameKey($scope['manager'])) {
+        throw new ClientCatalogAccessDenied('Менеджер недоступен');
+    }
+    $owner = maxHistoryOwner($pdo, $user, ['manager'=>$manager]);
+    $intervals = maxHistoryIntervals($from,$to);
+    if ($owner === '') return [];
+
+    $phoneSql = personalPhoneSql('max_messages.phone');
+    $personalPhone = personalPhoneSql('pc.contact_phone');
+    $stmt = $pdo->prepare("SELECT $phoneSql AS normalized_phone,
+        DATE(TIMESTAMPADD(SECOND,:offset,occurred_at)) AS local_day,
+        SUM(direction='incoming') AS incoming_count, SUM(direction='outgoing') AS outgoing_count,
+        MAX(occurred_at) AS last_event_utc FROM max_messages
+        WHERE user_phone=:owner AND occurred_at>=:start AND occurred_at<:end
+        AND phone IS NOT NULL AND phone<>'' AND direction IN ('incoming','outgoing')
+        AND NOT EXISTS (SELECT 1 FROM personal_contacts pc WHERE BINARY pc.user_phone=BINARY max_messages.user_phone
+            AND pc.personal_flag=1 AND BINARY $personalPhone=BINARY $phoneSql)
+        GROUP BY normalized_phone, local_day");
+    $clients = [];
+    $byPhone = [];
+    foreach ($intervals as $interval) {
+        $stmt->execute([':offset'=>$interval['offset'], ':owner'=>$owner, ':start'=>$interval['from'], ':end'=>$interval['to']]);
+        foreach ($stmt as $row) {
+            $phone = (string)$row['normalized_phone'];
+            if ($phone === '') continue;
+            if (!array_key_exists($phone,$byPhone)) {
+                $matches = readClientMatchesCache($phone);
+                if ($matches === null) throw new RuntimeException('Client directory unavailable');
+                $candidates = maxHistoryCandidates($matches);
+                $byPhone[$phone] = count($candidates) === 1 && $candidates[0]['id'] !== ''
+                    ? ['client_id'=>$candidates[0]['id'], 'name'=>$candidates[0]['name']]
+                    : ['client_id'=>'', 'name'=>$phone, 'phone'=>$phone, 'user_phone'=>$owner,
+                       'match_status'=>$matches === [] ? 'unmatched' : 'ambiguous'];
+            }
+            $client = $byPhone[$phone];
+            // Namespace phone identities separately; never assign an ambiguous number to a client.
+            $id = $client['client_id'] !== '' ? 'client:'.$client['client_id'] : 'phone:'.$phone;
+            $day = (string)$row['local_day'];
+            $clients[$id] ??= $client + ['days'=>[]];
+            $clients[$id]['days'][$day] ??= ['date'=>$day, 'incoming_count'=>0, 'outgoing_count'=>0, 'last_event_at'=>''];
+            $item = &$clients[$id]['days'][$day];
+            $item['incoming_count'] += (int)$row['incoming_count'];
+            $item['outgoing_count'] += (int)$row['outgoing_count'];
+            $item['last_event_at'] = max($item['last_event_at'], str_replace(' ','T',(string)$row['last_event_utc']).'Z');
+            unset($item);
+        }
+    }
+    foreach ($clients as &$client) {
+        ksort($client['days'], SORT_STRING);
+        $client['days'] = array_values($client['days']);
+    }
+    unset($client);
+    return array_values($clients);
 }
