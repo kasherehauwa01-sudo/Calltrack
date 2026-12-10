@@ -602,6 +602,13 @@ window.calltrackApi.loadClientMaxHistory = async function loadClientMaxHistory(r
   return Array.isArray(payload.data) ? payload.data : [];
 };
 
+window.calltrackApi.loadClientMaxTimeline = async function loadClientMaxTimeline(manager, from, to) {
+  const payload = await window.calltrackApi.requestJson('/vr/calltrack/api/client_max_timeline.php', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({manager,from,to})
+  });
+  return Array.isArray(payload.data) ? payload.data : [];
+};
+
 window.calltrackApi.loadClients = async function loadClients(params,options={}) {
   return window.calltrackApi.requestJson('/vr/calltrack/api/clients_list.php?'+new URLSearchParams(params),{cache:'no-store',signal:options.signal});
 };

@@ -1783,31 +1783,43 @@ function pumpMaxHistory(){
   while(maxHistoryInFlight<4&&maxHistoryQueue.length){const job=maxHistoryQueue.shift();maxHistoryInFlight++;
     Promise.resolve().then(job.run).then(job.resolve,job.reject).finally(()=>{maxHistoryInFlight--;pumpMaxHistory();});}
 }
-function loadMaxHistory(identity,reference){
+function loadMaxHistory(identity,reference,request=()=>window.calltrackApi.loadClientMaxHistory(reference)){
   if(!identity)return {status:'ready',items:[],promise:Promise.resolve([])};
   // One full-history request per stable directory client and authenticated user/load cycle.
   // Timeline periods are filtered locally; modal and timeline share the pending/result entry.
   const key=JSON.stringify([authenticatedWebUser?.id||'',identity]);
   if(!maxHistoryCache.has(key)){
     const entry={status:'loading',items:[]};maxHistoryCache.set(key,entry);
-    entry.promise=new Promise((resolve,reject)=>{maxHistoryQueue.push({run:()=>window.calltrackApi.loadClientMaxHistory(reference),resolve,reject});pumpMaxHistory();})
+    entry.promise=new Promise((resolve,reject)=>{maxHistoryQueue.push({run:request,resolve,reject});pumpMaxHistory();})
       .then(items=>{entry.status='ready';entry.items=items;return items;},()=>{entry.status='error';return [];});
     entry.promise.then(()=>{if(maxHistoryCache.get(key)===entry&&els.clientCallsList)renderClientCalls();});
   }
   return maxHistoryCache.get(key);
 }
 function maxReferenceForGroup(group){
-  const call=(group.maxCalls||group.calls).find(call=>call.sqlId);
+  const calls=group.maxCalls||group.calls;
+  const call=calls.find(call=>call.sqlId&&/^web-user-[1-9][0-9]*$/.test(String(call.userPhone||'')))
+    ||calls.find(call=>call.sqlId);
   return call?{call_id:call.sqlId}:{email_id:group.emails?.[0]?.id};
 }
-function maxIdentityForGroup(group){
+function maxDirectoryIdsForGroup(group){
   const calls=group.maxCalls||group.calls;
   const records=calls.flatMap(call=>clientRecordsByPhone.get(normalizeClientLookupPhone(call.phone))||[])
     .concat((group.emails||[]).flatMap(email=>clientRecordsByEmail.get(normalizeClientLookupEmail(email.client_email||email.to_emails))||[]));
-  const ids=[...new Set(records.map(record=>String(record.id||'')).filter(Boolean))];
-  const owners=new Set(calls.map(call=>String(call.userPhone||'')));
+  return [...new Set(records.map(record=>String(record.id||'')).filter(Boolean))];
+}
+function maxIdentityForGroup(group){
+  const calls=group.maxCalls||group.calls;
+  const ids=maxDirectoryIdsForGroup(group);
+  // Legacy calls store a phone number instead of the manager's web account ID.
+  const owners=new Set(calls.map(call=>String(call.userPhone||'')).filter(owner=>/^web-user-[1-9][0-9]*$/.test(owner)));
   if(ids.length>1||owners.size>1)return null;
-  if(ids.length===1)return `client:${ids[0]}:owner:${JSON.stringify([...owners])}`;
+  if(ids.length===1){
+    const owner=[...owners][0];
+    if(owner)return `client:${ids[0]}:owner:${JSON.stringify([owner])}`;
+    const manager=clientManagerNameKey(calls[0]?.manager||(group.emails||[])[0]?.manager_name);
+    if(manager)return `client:${ids[0]}:manager:${JSON.stringify(manager)}`;
+  }
   // Directory lookup may be incomplete in the browser. Resolve a persisted
   // interaction on the server, where ownership and client identity are checked.
   const reference=maxReferenceForGroup(group);
@@ -1847,7 +1859,23 @@ function renderClientRow(group, maxItems=[]){
   const segments=sortClientTimelineEvents(events).map((item)=>item.html).join('');
   const totalDuration=group.calls.reduce((sum,call)=>sum+parseDurationSeconds(call.duration),0);
   const reference=maxReferenceForGroup(group);
-  return `<article class="client-row"><div><button class="client-name client-name-btn" data-client="${escapeHtml(group.client)}" data-history-call="${escapeHtml(reference.call_id||'')}" data-history-email="${escapeHtml(group.emails?.[0]?.id||'')}" type="button">${escapeHtml(group.displayName)}</button><div class="client-meta">Сумма продаж за период: ${clientSalesAvailable()?escapeHtml(formatRubles(saleGroups.reduce((sum,day)=>sum+day.totalAmount,0))):'—'}</div><div class="client-meta">Количество звонков: ${group.calls.length} · Отправлено email: ${(group.emails||[]).length} · Продаж: ${clientSalesAvailable()?saleGroups.length:'—'} · Общая продолжительность: ${escapeHtml(formatCallDurationDot(totalDuration))}</div></div><div class="call-timeline">${segments}</div></article>`;
+  const name=group.maxOnly
+    ? `<span class="client-name">${escapeHtml(group.displayName)}</span>`
+    : `<button class="client-name client-name-btn" data-client="${escapeHtml(group.client)}" data-history-call="${escapeHtml(reference.call_id||'')}" data-history-email="${escapeHtml(group.emails?.[0]?.id||'')}" type="button">${escapeHtml(group.displayName)}</button>`;
+  return `<article class="client-row"><div>${name}<div class="client-meta">Сумма продаж за период: ${clientSalesAvailable()?escapeHtml(formatRubles(saleGroups.reduce((sum,day)=>sum+day.totalAmount,0))):'—'}</div><div class="client-meta">Количество звонков: ${group.calls.length} · Отправлено email: ${(group.emails||[]).length} · Продаж: ${clientSalesAvailable()?saleGroups.length:'—'} · Общая продолжительность: ${escapeHtml(formatCallDurationDot(totalDuration))}</div></div><div class="call-timeline">${segments}</div></article>`;
+}
+function maxStandaloneTimelineGroup(client, entries){
+  // A shared directory number is deliberately kept separate from every directory client.
+  if(client.match_status!=='unmatched')return null;
+  const phone=normalizeClientLookupPhone(client.phone);
+  if(!phone)return null;
+  return entries.find(({group})=>{
+    if(maxDirectoryIdsForGroup(group).length)return false;
+    const calls=group.maxCalls||group.calls;
+    const phones=[...new Set(calls.map(call=>normalizeClientLookupPhone(call.phone)).filter(Boolean))];
+    const owners=calls.map(call=>String(call.userPhone||'')).filter(owner=>/^web-user-[1-9][0-9]*$/.test(owner));
+    return phones.length===1&&phones[0]===phone&&owners.every(owner=>owner===client.user_phone);
+  })||null;
 }
 function renderClientCalls(){
   const groups=groupCallsByClient(allCalls);
@@ -1855,23 +1883,46 @@ function renderClientCalls(){
   const emailError=String(els.clientCallsList.dataset.emailError||'').trim();
   const salesError=String(els.clientCallsList.dataset.salesError||'').trim();
   const range=getClientPeriodRange();const maxEntries=new Map();const seenMaxClients=new Set();
+  const from=range?formatDateLocal(range.from):'',to=range?formatDateLocal(range.to):'';
+  const manager=activeClientManager;
+  const timeline=from&&to&&manager&&els.clientCallsView?.classList.contains('active')
+    ? loadMaxHistory(JSON.stringify(['timeline',manager,from,to]),null,()=>window.calltrackApi.loadClientMaxTimeline(manager,from,to))
+    : null;
   // Give existing call/email rows priority when several rows share one MAX identity.
   const orderedGroups=[...groups.filter(group=>!group.maxCalls),...groups.filter(group=>group.maxCalls)];
   if(range&&(!els.clientCallsView||els.clientCallsView.classList.contains('active')))orderedGroups.forEach(group=>{const identity=maxIdentityForGroup(group);if(!identity||seenMaxClients.has(identity))return;
     const entry=loadMaxHistory(identity,maxReferenceForGroup(group));
     seenMaxClients.add(identity);
     maxEntries.set(group,entry);});
-  const from=range?formatDateLocal(range.from):'',to=range?formatDateLocal(range.to):'';
-  const visibleGroups=orderedGroups.map(group=>({group,items:(maxEntries.get(group)?.items||[]).filter(item=>item.date>=from&&item.date<=to)}))
-    .filter(({group,items})=>!group.maxCalls||items.length);
-  const summary=summarizeClientHistory(visibleGroups.map(({group})=>group));
+  const visibleGroups=orderedGroups.map(group=>({group,items:(maxEntries.get(group)?.items||[]).filter(item=>item.date>=from&&item.date<=to)}));
+  if(timeline?.items.length){
+    const represented=new Set(groups.flatMap(maxDirectoryIdsForGroup));
+    const groupsByClient=new Map();
+    for(const entry of visibleGroups){
+      const ids=maxDirectoryIdsForGroup(entry.group);
+      if(ids.length===1&&maxEntries.get(entry.group)?.status==='ready'&&!groupsByClient.has(ids[0])){
+        groupsByClient.set(ids[0],entry);
+      }
+    }
+    for(const client of timeline.items){
+      const entry=client.client_id ? groupsByClient.get(client.client_id) : maxStandaloneTimelineGroup(client,visibleGroups);
+      if(entry){
+        entry.items=client.days;
+        continue;
+      }
+      if(client.client_id&&represented.has(client.client_id))continue;
+      visibleGroups.push({group:{displayName:client.name,calls:[],maxOnly:true},items:client.days});
+    }
+  }
+  const displayed=visibleGroups.filter(({group,items})=>!group.maxCalls||items.length);
+  const summary=summarizeClientHistory(displayed.map(({group})=>group));
   document.getElementById('clientSummaryCount').textContent=summary.clientCount;
   document.getElementById('clientSummarySales').textContent=clientSalesAvailable()?summary.saleCount:'—';
   document.getElementById('clientSummaryAmount').textContent=clientSalesAvailable()?formatRubles(summary.totalAmount):'—';
-  const maxError=[...maxEntries.values()].some(entry=>entry.status==='error')?'История MAX временно недоступна. Обновите данные, чтобы повторить загрузку.':'';
+  const maxError=(timeline?.status==='error'||[...maxEntries.values()].some(entry=>entry.status==='error'))?'История MAX временно недоступна. Обновите данные, чтобы повторить загрузку.':'';
   const warning=[emailError,salesError,maxError].filter(Boolean).map((message)=>`<div class="client-empty">${escapeHtml(message)}</div>`).join('');
-  const loadingMax=[...maxEntries.values()].some(entry=>entry.status==='loading');
-  els.clientCallsList.innerHTML=warning+(visibleGroups.length?visibleGroups.map(({group,items})=>renderClientRow(group,items)).join(''):
+  const loadingMax=timeline?.status==='loading'||[...maxEntries.values()].some(entry=>entry.status==='loading');
+  els.clientCallsList.innerHTML=warning+(displayed.length?displayed.map(({group,items})=>renderClientRow(group,items)).join(''):
     `<div class="client-empty">${loadingMax?'Загружается история MAX…':'Нет звонков, отправленных email и переписки MAX за выбранный период'}</div>`);
 }
 
